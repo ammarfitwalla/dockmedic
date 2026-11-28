@@ -30,14 +30,15 @@ class WatchDecision:
 
 
 def failure_signature(service_key: str, container_id: str, status: str, exit_code: int | None,
-                      oom_killed: bool, health: str | None) -> str:
-    """Stable hash of the failure identity, independent of container ID churn."""
+                      oom_killed: bool, health: str | None, failure_at: str | None = None) -> str:
+    """Hash the failure run, excluding container ID but including its timestamp."""
     payload = {
         "service_key": service_key,
         "status": status,
         "exit_code": exit_code,
         "oom_killed": oom_killed,
         "health": health,
+        "failure_at": failure_at or "",
         # container_id is excluded: recreating a container must not evade dedupe.
     }
     return hashlib.sha256(
@@ -140,6 +141,11 @@ class WatchLoop:
             or event.attributes.get("service_key")
             or event.container_id
         )
+        failure_at = (
+            snapshot.finished_at
+            or event.attributes.get("changed_at")
+            or snapshot.started_at
+        )
         fingerprint = failure_signature(
             service_key,
             event.container_id,
@@ -147,6 +153,7 @@ class WatchLoop:
             snapshot.exit_code,
             snapshot.oom_killed,
             snapshot.health,
+            failure_at,
         )
         if store.fingerprint_seen(self.db_path, service_key, fingerprint):
             return WatchDecision(False, "duplicate-fingerprint", service_key=service_key,

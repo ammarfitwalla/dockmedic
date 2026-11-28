@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -109,3 +111,27 @@ def test_kill_points_resume_exactly_one_restart(point: str, tmp_path) -> None:
     assert result["execution"]["outcome"] in {"stable", "unhealthy", "failed"}
     final = ledger.latest_for_incident(db_path, "inc-1")
     assert final is not None and final.phase == "verified"
+
+
+def test_committed_intent_reconciles_even_if_approval_expired(tmp_path) -> None:
+    tools, config, state = _fixture()
+    db_path = tmp_path / "dockmedic.db"
+    initialise(db_path)
+    approval = state["approval"]
+    assert approval is not None
+    state["approval"] = replace(
+        approval, approved_at=datetime.now(UTC) - timedelta(hours=1)
+    )
+    ledger.commit(
+        db_path,
+        incident_id="inc-1",
+        action_name=ActionName.RESTART_CONTAINER,
+        snapshot=state["snapshot"],
+    )
+
+    result = execute_node(state, tools, config, db_path)
+
+    assert result["execution"]["performed"] is True
+    assert tools.restart_calls == 1
+    final = ledger.latest_for_incident(db_path, "inc-1")
+    assert final is not None and final.phase == "executed"

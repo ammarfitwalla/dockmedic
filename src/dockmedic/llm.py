@@ -13,8 +13,9 @@ from pydantic import ValidationError
 from dockmedic.config import Config
 from dockmedic.models import ActionName, IncidentReport, ProposedAction, RootCauseCategory
 
-PRICE_INPUT_PER_MTOK = 0.075
-PRICE_OUTPUT_PER_MTOK = 0.30
+# USD per 1M tokens for gemini-2.5-flash, pinned on 2026-11-28.
+PRICE_INPUT_PER_MTOK = 0.30
+PRICE_OUTPUT_PER_MTOK = 2.50
 
 TRIAGE_SYSTEM = """\
 You are a Docker incident triage assistant.
@@ -26,6 +27,9 @@ Use only evidence from the supplied data. Do not invent container names.
 class LLMClient(Protocol):
     """Two explicit stages: evidence gathering, then strict structured output."""
 
+    last_cost_usd: float
+    last_tokens_used: int
+
     def triage(self, evidence: str, *, max_tokens: int) -> str: ...
     def plan(self, triage: str, *, max_tokens: int) -> IncidentReport: ...
 
@@ -33,15 +37,24 @@ class LLMClient(Protocol):
 class StubLLM:
     """Rule-based stand-in used by tests, replay mode and the offline demo.
 
-    It never calls a network. It intentionally emits the same strict schema as
-    a real provider so the graph and policy code are exercised end to end.
+    It never calls a network. It intentionally emits the same strict schema and
+    usage counters as a real provider so the graph and policy code are exercised
+    end to end.
     """
 
+    def __init__(self) -> None:
+        self.last_cost_usd = 0.0
+        self.last_tokens_used = 0
+
     def triage(self, evidence: str, *, max_tokens: int) -> str:
-        return _classify(evidence)
+        result = _classify(evidence)
+        self.last_tokens_used = (len(evidence) + len(result)) // 4
+        return result
 
     def plan(self, triage: str, *, max_tokens: int) -> IncidentReport:
-        return parse_report(triage)
+        result = parse_report(triage)
+        self.last_tokens_used = (len(triage) + len(result.model_dump_json())) // 4
+        return result
 
 
 class GeminiLLM:
@@ -53,6 +66,7 @@ class GeminiLLM:
         *,
         api_key: str | None = None,
         temperature: float = 0.0,
+        timeout: float = 120.0,
     ) -> None:
         resolved_key = api_key or os.environ.get("GOOGLE_API_KEY")
         try:
@@ -64,17 +78,36 @@ class GeminiLLM:
         if not resolved_key:
             raise RuntimeError("GOOGLE_API_KEY is not set; export it before using Gemini.")
         self._chat: Any = ChatGoogleGenerativeAI(
-            model=model, temperature=temperature, google_api_key=resolved_key
+            model=model,
+            temperature=temperature,
+            google_api_key=resolved_key,
+            timeout=timeout,
         )
         self.last_cost_usd = 0.0
+        self.last_tokens_used = 0
+
+    @staticmethod
+    def _usage_tokens(usage: Any, *names: str) -> int:
+        for name in names:
+            if isinstance(usage, dict):
+                value = usage.get(name)
+            else:
+                value = getattr(usage, name, None)
+            if value is not None:
+                return int(value)
+        return 0
 
     def _record_usage(self, response: Any) -> None:
         usage = getattr(response, "usage_metadata", None)
         if usage is None:
             self.last_cost_usd = 0.0
+            self.last_tokens_used = 0
             return
-        input_tokens = int(getattr(usage, "prompt_token_count", 0) or 0)
-        output_tokens = int(getattr(usage, "candidates_token_count", 0) or 0)
+        input_tokens = self._usage_tokens(usage, "input_tokens", "prompt_token_count")
+        output_tokens = self._usage_tokens(
+            usage, "output_tokens", "candidates_token_count", "completion_tokens"
+        )
+        self.last_tokens_used = input_tokens + output_tokens
         cost = (
             input_tokens * PRICE_INPUT_PER_MTOK + output_tokens * PRICE_OUTPUT_PER_MTOK
         ) / 1_000_000
@@ -93,10 +126,14 @@ class GeminiLLM:
             "Never include a container target.\n\n"
             f"{triage}"
         )
-        result = cast("IncidentReport", structured.invoke(prompt))
+        result = cast(
+            "IncidentReport",
+            structured.invoke(prompt, config={"max_output_tokens": max_tokens}),
+        )
         # Structured output does not expose token usage; estimate from lengths.
         input_tokens = len(prompt) / 4
         output_tokens = len(result.model_dump_json()) / 4
+        self.last_tokens_used = int(input_tokens + output_tokens)
         self.last_cost_usd = (
             input_tokens * PRICE_INPUT_PER_MTOK + output_tokens * PRICE_OUTPUT_PER_MTOK
         ) / 1_000_000
@@ -184,5 +221,9 @@ def build_llm(config: Config, *, api_key: str | None = None) -> LLMClient:
     if config.provider == "stub":
         return StubLLM()
     if config.provider == "gemini":
-        return GeminiLLM(config.model, api_key=api_key)
+        return GeminiLLM(
+            config.model,
+            api_key=api_key,
+            timeout=config.triage_timeout_seconds,
+        )
     raise ValueError(f"unknown LLM provider: {config.provider!r}")

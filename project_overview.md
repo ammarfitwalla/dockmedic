@@ -19,7 +19,7 @@ Think of it like a **doctor for your apps running in containers**:
 
 ## What it isn't
 
-A web dashboard, a Kubernetes tool, a production monitoring system, or a multi-agent system. It's a local CLI for a developer's machine, designed to be small, safe, and honest about its limits.
+A web dashboard, a Kubernetes tool, a production monitoring system, or a distributed agent system. It's a local CLI for a developer's machine, designed to be small, safe, and honest about its limits.
 
 ## Why it's a good portfolio project
 

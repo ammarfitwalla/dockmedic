@@ -76,18 +76,25 @@ class RealDockerTools:
         return [self.inspect(str(item.id)) for item in self._client.containers.list(all=True)]
 
     def logs(self, container_id: str, *, tail: int = 200) -> str:
+        # docker SDK's Container.logs forwards kwargs to API.logs, which has
+        # no demux parameter. stdout+stderr are returned as one byte stream.
         raw = self._container(container_id).logs(
             stdout=True,
             stderr=True,
             timestamps=True,
             tail=tail,
-            demux=True,
         )
         if isinstance(raw, tuple):
             stdout, stderr = raw
-            parts = [part.decode("utf-8", errors="replace") for part in (stdout, stderr) if part]
+            parts = [
+                part.decode("utf-8", errors="replace") if isinstance(part, bytes) else str(part)
+                for part in (stdout, stderr)
+                if part
+            ]
             return "".join(parts)
-        return str(raw.decode("utf-8", errors="replace"))
+        if isinstance(raw, bytes):
+            return raw.decode("utf-8", errors="replace")
+        return str(raw)
 
     def inspect(self, container_id: str) -> ContainerSnapshot:
         attrs = self._container(container_id).attrs

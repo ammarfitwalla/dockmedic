@@ -14,6 +14,11 @@ product and not a production safety guarantee. See `project_overview.md` for a
 plain-language overview and `dockmedic_v0_1_0_engineering_plan.md` (Rev 2) for
 the engineering plan.
 
+**v0.1.4 note:** this release fixes the real-Docker log call, Gemini token/cost
+accounting, breaker counters and provider timeout, recurring-failure dedupe, and
+checkpoint resume. The replay figures below are unchanged because replay uses
+the offline stub and no live model was called.
+
 ## Why it exists
 
 Log diagnosis alone is a commodity. The interesting engineering problem is:
@@ -24,7 +29,8 @@ trust the model:
 1. A strict action schema: the LLM cannot name a container, a command, or an
    extra field.
 2. A deterministic policy: allowlist, opt-in stop, code-attached target, and
-   tool-call/token/time breakers.
+   bounded read-only fetch-count, token, and stage-time breakers. There is no
+   LLM tool loop; fetch count is the three fixed read-only calls in ingest.
 3. An approval screen that prints the validated action object, plus a hash/TTL
    binding so approval cannot be replayed against a different state.
 4. A SQLite ledger: an fsynced intent is written before Docker is touched, and
@@ -137,7 +143,7 @@ updated, resume sees the container state and skips the duplicate call.
 | Approvals are bound and expire | `tests/policy/test_approval.py` (action, container, `started_at`, policy version, TTL). |
 | Crash-safe execution | Four kill-point scenarios: before intent, after intent/before Docker, after Docker/before executed write, after executed. |
 | Red-team behaviour | Five red-team scenarios recorded as counts and labelled a smoke test, not a measured attack rate. |
-| Graph beats baseline | Replay benchmark with scenario-level uncertainty (see below). |
+| Replay harness check | Graph vs baseline on fixed fixtures with scenario-level uncertainty (see below). |
 
 The deterministic mock-LLM tests are the primary security evidence. Live-model
 runs would be supporting evidence, not a substitute.
@@ -146,9 +152,10 @@ runs would be supporting evidence, not a substitute.
 
 `evals/` contains a taxonomy, author-written labels, 10 functional scenarios,
 5 red-team scenarios, recorded `logs`/`inspect`/`stats` fixtures, a pinned model
-ID and price table. `dockmedic eval --mode replay` runs the graph and a naive
-baseline (one structured call on raw logs, no tools, no policy) over the same
-corpus, 3 runs per scenario by default.
+ID and price table. `dockmedic eval --mode replay` runs a harness check: the
+graph and a naive baseline (one structured call on raw logs, no read-only
+fetches and no policy) over the same corpus, 3 runs per scenario by default.
+It validates code paths on fixed fixtures, not live model quality.
 
 Result generated 2026-11-28 with `uv run dockmedic eval --mode replay --runs 3`
 (stub LLM, offline; the model ID is a pinned config label, **no live model was
@@ -177,8 +184,10 @@ directional, not precise.
 
 Cost and latency are recorded for both arms in the artefacts. Replay spend is
 $0.0000 because the stub makes no network calls. `--mode live` uses Gemini with
-a hard `--usd-cap`, includes an estimated token cost from the pinned price
-table, and **never runs in CI**. Temperature is 0 but providers are not
+a hard `--usd-cap`; actual prompt/completion tokens are settled where the
+provider reports them, and structured-output calls use a length estimate from
+the pinned price table ($0.30/M input, $2.50/M output for `gemini-2.5-flash`).
+Live eval **never runs in CI**. Temperature is 0 but providers are not
 deterministic and retire models, so results are dated, not eternal.
 
 ## Limitations

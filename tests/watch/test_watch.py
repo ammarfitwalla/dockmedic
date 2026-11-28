@@ -3,7 +3,7 @@ from datetime import UTC, datetime, timedelta
 from dockmedic.config import Config
 from dockmedic.store.schema import initialise
 from dockmedic.tools.docker_tools import ContainerSnapshot, DockerEvent, FakeDockerTools
-from dockmedic.watch import WatchLoop, is_intentional_stop, reconciliation_events
+from dockmedic.watch import WatchLoop, failure_signature, is_intentional_stop, reconciliation_events
 
 
 def _snapshot(*, finished_at: str, exit_code: int = 137) -> ContainerSnapshot:
@@ -49,6 +49,28 @@ def test_duplicate_and_cooldown(tmp_path) -> None:
     loop.tools._snapshots["c1"] = snapshot.model_copy(update={"exit_code": 139})
     third = loop.process(event, now=now + timedelta(seconds=2))
     assert not third.triage and third.reason == "cooldown"
+
+
+def test_same_failure_on_a_later_run_is_not_a_duplicate(tmp_path) -> None:
+    now = datetime.now(UTC)
+    snapshot = _snapshot(finished_at=now.isoformat())
+    later = snapshot.model_copy(
+        update={
+            "container_id": "c2",
+            "finished_at": (now + timedelta(days=3)).isoformat(),
+        }
+    )
+    tools = FakeDockerTools(snapshot, "[ERROR] crash", extra_snapshots=[later])
+    loop = WatchLoop(tools, Config(), tmp_path / "dockmedic.db")
+
+    first = loop.process(DockerEvent(status="die", container_id="c1"), now=now)
+    later_decision = loop.process(
+        DockerEvent(status="die", container_id="c2"), now=now + timedelta(days=3)
+    )
+    assert first.triage and later_decision.triage
+    assert failure_signature("demo/web", "c1", "die", 137, True, None, snapshot.finished_at) != (
+        failure_signature("demo/web", "c2", "die", 137, True, None, later.finished_at)
+    )
 
 
 def test_intentional_stop_filter() -> None:

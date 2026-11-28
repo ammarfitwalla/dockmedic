@@ -1,9 +1,18 @@
+from pathlib import Path
+
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from dockmedic.config import Config
 from dockmedic.graph.workflow import build_workflow
-from dockmedic.llm import GeminiLLM, StubLLM, build_llm
+from dockmedic.llm import (
+    PRICE_INPUT_PER_MTOK,
+    PRICE_OUTPUT_PER_MTOK,
+    GeminiLLM,
+    StubLLM,
+    build_llm,
+)
 from dockmedic.store import budget
 from dockmedic.store.schema import initialise
 from dockmedic.tools.docker_tools import ContainerSnapshot, FakeDockerTools
@@ -26,7 +35,9 @@ def test_gemini_without_key_fails_clearly(monkeypatch: pytest.MonkeyPatch) -> No
 
 
 class _PricedStub(StubLLM):
-    last_cost_usd = 0.1
+    def __init__(self) -> None:
+        super().__init__()
+        self.last_cost_usd = 0.1
 
 
 def test_real_client_usage_is_settled_against_reservation(tmp_path) -> None:
@@ -52,3 +63,37 @@ def test_real_client_usage_is_settled_against_reservation(tmp_path) -> None:
     graph.invoke({"incident_id": "inc-1", "container_id": "c1", "service_key": "demo/web"})
     # Two LLM stages each settled at $0.10 against a $0.50 worst-case reservation.
     assert budget.daily_spend(db_path) == pytest.approx(0.2)
+
+
+def test_gemini_usage_accepts_langchain_dict() -> None:
+    client = object.__new__(GeminiLLM)
+    client.last_cost_usd = 0.0
+    client.last_tokens_used = 0
+    response = type(
+        "Response",
+        (),
+        {"usage_metadata": {"input_tokens": 1_000, "output_tokens": 200, "total_tokens": 1_200}},
+    )()
+    client._record_usage(response)
+    assert client.last_tokens_used == 1_200
+    assert client.last_cost_usd == pytest.approx(
+        (1_000 * 0.30 + 200 * 2.50) / 1_000_000
+    )
+
+
+def test_gemini_usage_accepts_object_attributes() -> None:
+    client = object.__new__(GeminiLLM)
+    client.last_cost_usd = 0.0
+    client.last_tokens_used = 0
+    usage = type("Usage", (), {"prompt_token_count": 500, "candidates_token_count": 100})()
+    response = type("Response", (), {"usage_metadata": usage})()
+    client._record_usage(response)
+    assert client.last_tokens_used == 600
+    assert client.last_cost_usd == pytest.approx((500 * 0.30 + 100 * 2.50) / 1_000_000)
+
+
+def test_prices_match_pinned_eval_config() -> None:
+    path = Path(__file__).parent.parent / "evals" / "config.yaml"
+    settings = yaml.safe_load(path.read_text(encoding="utf-8"))
+    prices = settings["price_table"]["gemini-2.5-flash"]
+    assert prices == {"input": PRICE_INPUT_PER_MTOK, "output": PRICE_OUTPUT_PER_MTOK}

@@ -5,5 +5,5 @@ usd_cap: 5.0
 price_table:
   # USD per 1M tokens, pinned for the dated result file. Stub runs cost 0.
   gemini-2.5-flash:
-    input: 0.075
-    output: 0.30
+    input: 0.30
+    output: 2.50

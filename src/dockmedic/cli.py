@@ -9,17 +9,19 @@ from collections.abc import Callable
 from importlib.metadata import PackageNotFoundError
 from importlib.metadata import version as package_version
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import typer
 import yaml
-from langgraph.checkpoint.sqlite import SqliteSaver
+from langchain_core.runnables import RunnableConfig
+from langgraph.types import Command, StateSnapshot
 from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
 from dockmedic.config import DEFAULT_CONFIG_NAME, Config, init_config, load_config
 from dockmedic.evals.runner import run_eval
+from dockmedic.graph.checkpoint import open_checkpointer
 from dockmedic.graph.workflow import build_workflow
 from dockmedic.llm import LLMClient, build_llm
 from dockmedic.security.sanitize import terminal_safe
@@ -103,6 +105,18 @@ def _console_approver(payload: dict[str, Any]) -> bool:
     return typer.confirm("Approve this action?", default=False)
 
 
+def _approval_payload(snapshot: StateSnapshot) -> dict[str, Any] | None:
+    """Find a pending approval interrupt in a checkpoint snapshot."""
+    for task in snapshot.tasks:
+        for pending in task.interrupts:
+            value = pending.value
+            if isinstance(value, dict) and value.get("kind") == "approval":
+                payload = value.get("payload")
+                if isinstance(payload, dict):
+                    return payload
+    return None
+
+
 def _llm_or_exit(settings: Config) -> LLMClient:
     try:
         return build_llm(settings)
@@ -123,7 +137,7 @@ def _run_pipeline(
     config = load_config(config_path)
     checkpoint_path = Path(config.data_dir) / "checkpoints.sqlite"
     checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-    with SqliteSaver.from_conn_string(str(checkpoint_path)) as saver:
+    with open_checkpointer(checkpoint_path) as saver:
         graph = build_workflow(
             tools=tools,
             llm=llm or _llm_or_exit(config),
@@ -431,23 +445,30 @@ def resume(
 
     checkpoint_path = Path(settings.data_dir) / "checkpoints.sqlite"
     checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
-    with SqliteSaver.from_conn_string(str(checkpoint_path)) as saver:
+    thread: RunnableConfig = {"configurable": {"thread_id": row["incident_id"]}}
+    with open_checkpointer(checkpoint_path) as saver:
+        # Approver is None so an interrupted incident can be presented again.
         graph = build_workflow(
             tools=tools,
             llm=llm,
             config=settings,
             db_path=settings.database,
-            approver=_console_approver,
+            approver=None,
             checkpointer=saver,
         )
-        result = graph.invoke(
-            {
-                "incident_id": row["incident_id"],
-                "container_id": row["container_id"],
-                "service_key": row["service_key"],
-            },
-            config={"configurable": {"thread_id": row["incident_id"]}},
-        )
+        snapshot = graph.get_state(thread)
+        payload = _approval_payload(snapshot)
+        if payload is not None:
+            approved = _console_approver(payload)
+            result = cast(
+                "dict[str, Any]", graph.invoke(Command(resume=approved), config=thread)
+            )
+        elif snapshot.next:
+            # Crash after a node completed: continue from the saved checkpoint.
+            result = cast("dict[str, Any]", graph.invoke(None, config=thread))
+        else:
+            console.print(Text("Nothing to resume for this incident.", style="yellow"))
+            return
     console.print(Text(f"Execution: {result.get('execution')}"))
 
 

@@ -22,7 +22,7 @@ Naive Docker log diagnosis already exists (for example DockAI and the Signal0ne 
 4. **Measured evaluation:** replayable fixtures, a baseline arm, pinned model versions, and uncertainty intervals.
 
 ### Wording rules
-* Do not say "multi-agent." Say "single-agent triage inside a deterministic pipeline."
+* Say "single-agent triage inside a deterministic pipeline." Do not use competing orchestration labels.
 * Do not claim guarantees you cannot test. Use: "best-effort redaction validated on a labelled corpus," "policy rejects every plan in the malicious-plan corpus," and "red-team smoke test (counts)."
 
 ---
