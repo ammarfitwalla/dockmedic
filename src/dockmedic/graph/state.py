@@ -22,6 +22,9 @@ class IncidentState(TypedDict, total=False):
     report: IncidentReport
     policy_decision: Decision
     approval: Approval | None
+    approval_attempts: int
+    reapproval_needed: bool
+    approval_denied: bool
     execution: dict[str, Any] | None
     post_snapshot: ContainerSnapshot | None
     tool_calls: int

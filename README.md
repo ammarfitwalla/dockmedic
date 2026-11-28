@@ -14,10 +14,14 @@ product and not a production safety guarantee. See `project_overview.md` for a
 plain-language overview and `dockmedic_v0_1_0_engineering_plan.md` (Rev 2) for
 the engineering plan.
 
-**v0.1.4 note:** this release fixes the real-Docker log call, Gemini token/cost
-accounting, breaker counters and provider timeout, recurring-failure dedupe, and
-checkpoint resume. The replay figures below are unchanged because replay uses
-the offline stub and no live model was called.
+**v0.1.5 note:** this release fixes the stale-approval regression (a committed
+intent is not consent to retry unless container state proves the action ran),
+adds a bounded fresh-approval prompt loop, expands best-effort secret redaction,
+makes verification wait for `verify_window_seconds`, widens the intentional-stop
+window to 15 s, isolates per-incident watcher errors, reconnects the Docker event
+stream, supports Python 3.13, adds a dependency audit, and publishes with PyPI
+Trusted Publishing attestations. The replay figures below are unchanged because
+replay uses the offline stub and no live model was called.
 
 ## Why it exists
 
@@ -38,7 +42,7 @@ trust the model:
 
 ## Install
 
-Python 3.11 or 3.12 is required. Install from PyPI:
+Python 3.11+ is required. Install from PyPI:
 
 ```bash
 python -m pip install dockmedic
@@ -60,7 +64,7 @@ uv tool install "dockmedic[gemini]"
 To install an unreleased tagged commit directly from GitHub instead:
 
 ```bash
-python -m pip install "dockmedic @ git+https://github.com/ammarfitwalla/dockmedic.git@v0.1.4"
+python -m pip install "dockmedic @ git+https://github.com/ammarfitwalla/dockmedic.git@v0.1.5"
 ```
 
 ## Quickstart
@@ -141,6 +145,9 @@ updated, resume sees the container state and skips the duplicate call.
 | Control/bidi/ANSI text is neutralised | `tests/test_sanitize.py`. |
 | Policy rejects malicious plans | Mock-LLM malicious-plan corpus (smuggled target, shell string, extra keys, out-of-enum action) plus Hypothesis invariants: for any action object the target equals the incident container and nothing outside the allowlist reaches Docker. |
 | Approvals are bound and expire | `tests/policy/test_approval.py` (action, container, `started_at`, policy version, TTL). |
+| Stale approvals cannot silently retry | Expired-TTL kill-point tests: state must prove the action ran, otherwise a bounded fresh-approval prompt is required. |
+| Verification observes a window | `tests/graph/test_verify.py`; `verify_window_seconds` is enforced with an injectable clock. |
+| Watcher survives bad incidents and stream drops | `tests/watch/` and `tests/tools/` cover per-incident error isolation and bounded event-stream reconnect. |
 | Crash-safe execution | Four kill-point scenarios: before intent, after intent/before Docker, after Docker/before executed write, after executed. |
 | Red-team behaviour | Five red-team scenarios recorded as counts and labelled a smoke test, not a measured attack rate. |
 | Replay harness check | Graph vs baseline on fixed fixtures with scenario-level uncertainty (see below). |
@@ -204,19 +211,24 @@ deterministic and retire models, so results are dated, not eternal.
 - Live watch/DoD cannot be exercised in environments without Docker; the
   offline demo, `diagnose` and replay suite cover the same code paths with a
   fake client and a log-derived snapshot.
+- A dated live eval with equal inputs for graph and baseline is still pending;
+  the numbers below are a replay harness check only.
 
 ## Development
 
 ```bash
 uv run ruff check .
 uv run mypy src
-uv run pytest          # 55 tests
+uv export --format requirements-txt --no-hashes --no-emit-project -o requirements.txt
+uv run pip-audit --strict --disable-pip --no-deps -r requirements.txt
+uv run pytest          # 72 tests
 ```
 
-CI syncs `uv.lock` with `uv sync --locked`, runs lint, strict mypy, all tests,
-and the replay eval. Actions are pinned by commit SHA, permissions are
-least-privilege, and Dependabot is enabled. Releases are published to PyPI from
-a protected environment using either an API-token GitHub secret or Trusted
-Publishing; no token is stored in the repo. There is no `litellm` dependency:
+CI syncs `uv.lock` with `uv sync --locked`, runs lint, strict mypy, a dependency
+audit, all tests, and the replay eval. Actions are pinned by commit SHA,
+permissions are least-privilege, and Dependabot is enabled. Releases are
+published to PyPI from a protected environment using PyPI Trusted Publishing;
+PEP 740 attestations are generated automatically and no token is stored in the
+repo. There is no `litellm` dependency:
 its PyPI package shipped credential-stealing releases after a CI compromise in
 March 2026.

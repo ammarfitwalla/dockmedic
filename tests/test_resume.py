@@ -8,6 +8,7 @@ import pytest
 from langgraph.types import Command
 
 from dockmedic.config import Config
+from dockmedic.graph import nodes
 from dockmedic.graph.checkpoint import open_checkpointer
 from dockmedic.graph.workflow import build_workflow
 from dockmedic.llm import StubLLM
@@ -121,3 +122,116 @@ def test_crash_resume_continues_from_checkpoint(tmp_path) -> None:
 
     assert result["execution"]["performed"] is True
     assert tools.restart_calls == 1
+
+
+def test_stale_approval_loops_back_for_a_fresh_prompt(tmp_path, monkeypatch) -> None:
+    snapshot = ContainerSnapshot(
+        container_id="c1",
+        name="web-1",
+        service_key="demo/web",
+        status="exited",
+        exit_code=137,
+        oom_killed=True,
+        env_keys=[],
+    )
+    tools = FakeDockerTools(snapshot, "[ERROR] MemoryError OOM killer")
+    db_path = tmp_path / "dockmedic.db"
+    initialise(db_path)
+    expiry_calls = 0
+
+    def expiry_once(*args: object, **kwargs: object) -> bool:
+        nonlocal expiry_calls
+        expiry_calls += 1
+        return expiry_calls == 1
+
+    monkeypatch.setattr(nodes, "is_expired", expiry_once)
+    prompts = 0
+
+    def approver(payload: dict[str, object]) -> bool:
+        nonlocal prompts
+        prompts += 1
+        return True
+
+    graph = build_workflow(
+        tools=tools,
+        llm=CountingLLM(),
+        config=Config(provider="stub"),
+        db_path=db_path,
+        approver=approver,
+    )
+    result = graph.invoke({"incident_id": "inc-1", "container_id": "c1"})
+
+    assert prompts == 2
+    assert tools.restart_calls == 1
+    assert result["execution"]["performed"] is True
+
+
+def test_declining_approval_does_not_prompt_again(tmp_path) -> None:
+    snapshot = ContainerSnapshot(
+        container_id="c1",
+        name="web-1",
+        service_key="demo/web",
+        status="exited",
+        exit_code=137,
+        oom_killed=True,
+        env_keys=[],
+    )
+    tools = FakeDockerTools(snapshot, "[ERROR] MemoryError OOM killer")
+    db_path = tmp_path / "dockmedic.db"
+    initialise(db_path)
+    prompts = 0
+
+    def approver(payload: dict[str, object]) -> bool:
+        nonlocal prompts
+        prompts += 1
+        return False
+
+    graph = build_workflow(
+        tools=tools,
+        llm=CountingLLM(),
+        config=Config(provider="stub"),
+        db_path=db_path,
+        approver=approver,
+    )
+    result = graph.invoke({"incident_id": "inc-1", "container_id": "c1"})
+
+    assert prompts == 1
+    assert tools.restart_calls == 0
+    assert result["execution"]["reason"] == "approval-declined"
+    assert result["execution"]["outcome"] == "not_applicable"
+
+
+def test_reapproval_loop_is_bounded(tmp_path, monkeypatch) -> None:
+    snapshot = ContainerSnapshot(
+        container_id="c1",
+        name="web-1",
+        service_key="demo/web",
+        status="exited",
+        exit_code=137,
+        oom_killed=True,
+        env_keys=[],
+    )
+    tools = FakeDockerTools(snapshot, "[ERROR] MemoryError OOM killer")
+    db_path = tmp_path / "dockmedic.db"
+    initialise(db_path)
+    monkeypatch.setattr(nodes, "is_expired", lambda *args, **kwargs: True)
+    prompts = 0
+
+    def approver(payload: dict[str, object]) -> bool:
+        nonlocal prompts
+        prompts += 1
+        return True
+
+    graph = build_workflow(
+        tools=tools,
+        llm=CountingLLM(),
+        config=Config(provider="stub"),
+        db_path=db_path,
+        approver=approver,
+    )
+    result = graph.invoke({"incident_id": "inc-1", "container_id": "c1"})
+
+    assert prompts == 2
+    assert tools.restart_calls == 0
+    assert result["execution"]["performed"] is False
+    assert result["execution"]["outcome"] == "not_applicable"

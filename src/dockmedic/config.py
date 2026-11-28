@@ -24,13 +24,16 @@ class Config(BaseModel):
     # Bounded lookback prevents a restarted watcher from re-triaging every old
     # exited container in the daemon.
     reconciliation_lookback_seconds: int = Field(default=300, ge=1)
-    intentional_stop_window_seconds: float = Field(default=2.0, ge=0)
+    intentional_stop_window_seconds: float = Field(default=15.0, ge=0)
     per_incident_usd: float = Field(default=1.0, gt=0)
     daily_usd: float = Field(default=5.0, gt=0)
     allow_stop: bool = False
     approval_ttl_seconds: int = Field(default=900, ge=0)
-    verify_window_seconds: int = Field(default=30, ge=1)
+    max_approval_attempts: int = Field(default=2, ge=1)
+    verify_window_seconds: int = Field(default=30, ge=0)  # 0 = offline harness only
     log_tail_lines: int = Field(default=200, ge=1)
+    event_reconnect_base_seconds: float = Field(default=1.0, gt=0)
+    event_reconnect_max_seconds: float = Field(default=30.0, gt=0)
     max_evidence_chars: int = Field(default=12000, ge=100)
     max_tool_calls: int = Field(default=5, ge=0)
     token_cap: int = Field(default=12000, ge=1)
@@ -45,13 +48,16 @@ model: gemini-2.5-flash
 provider: gemini               # gemini (default) or stub (offline/demo)
 cooldown_seconds: 600
 reconciliation_lookback_seconds: 300
-intentional_stop_window_seconds: 2.0
+intentional_stop_window_seconds: 15.0  # covers Docker's default 10 s stop timeout
 per_incident_usd: 1.0
 daily_usd: 5.0
 allow_stop: false           # stop_container is opt-in
 approval_ttl_seconds: 900
+max_approval_attempts: 2
 verify_window_seconds: 30
 log_tail_lines: 200
+event_reconnect_base_seconds: 1.0
+event_reconnect_max_seconds: 30.0
 max_evidence_chars: 12000
 max_tool_calls: 5
 token_cap: 12000

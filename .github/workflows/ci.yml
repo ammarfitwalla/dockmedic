@@ -21,6 +21,12 @@ jobs:
         run: uv run ruff check .
       - name: Type check
         run: uv run mypy src
+      - name: Dependency audit
+        run: |
+          uv export --format requirements-txt --no-hashes --no-emit-project \
+            -o "$RUNNER_TEMP/requirements.txt"
+          uv run pip-audit --strict --disable-pip --no-deps \
+            -r "$RUNNER_TEMP/requirements.txt"
       - name: Tests (includes scrubber corpus, malicious plans, invariants, kill points)
         run: uv run pytest
       - name: Replay eval (no live keys, no Docker)

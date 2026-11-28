@@ -23,6 +23,21 @@ def _compile(pattern: str) -> re.Pattern[str]:
 
 PATTERNS: tuple[Pattern, ...] = (
     Pattern("AWS_KEY", _compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), "[REDACTED:AWS_KEY]"),
+    Pattern(
+        "GITHUB_TOKEN",
+        _compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"),
+        "[REDACTED:GITHUB_TOKEN]",
+    ),
+    Pattern(
+        "JWT",
+        _compile(r"\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b"),
+        "[REDACTED:JWT]",
+    ),
+    Pattern(
+        "BASIC_AUTH",
+        _compile(r"\b(?P<scheme>Basic)\s+[A-Za-z0-9+/=]{8,}"),
+        r"\g<scheme> [REDACTED:BASIC_AUTH]",
+    ),
     Pattern("BEARER", _compile(r"\bBearer\s+[A-Za-z0-9._\-]{10,}"), "[REDACTED:BEARER]"),
     Pattern(
         "PRIVATE_KEY",
@@ -45,10 +60,11 @@ PATTERNS: tuple[Pattern, ...] = (
     Pattern(
         "ASSIGNMENT",
         _compile(
-            r"(\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|password|passwd|secret)"
-            r"\s*[:=]\s*[\"']?)([^\s\"',;]{4,})"
+            r"(?P<key>\b(?:[A-Za-z][A-Za-z0-9_-]*)?"
+            r"(?:password|passwd|secret|token|api[_-]?key|access[_-]?token|auth[_-]?token)"
+            r"\b\s*[:=]\s*[\"']?)(?P<value>[^\s\"',;]{4,})"
         ),
-        r"\1[REDACTED:ASSIGNMENT]",
+        r"\g<key>[REDACTED:ASSIGNMENT]",
     ),
 )
 

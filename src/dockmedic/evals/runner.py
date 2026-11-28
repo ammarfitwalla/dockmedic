@@ -245,7 +245,8 @@ def run_eval(
                     db_path = root / f"{scenario_id}-{index}.db"
                     initialise(db_path)
                     tools = _tools(case)
-                    config = Config()
+                    # Fake snapshots are static; a real wait would add no signal.
+                    config = Config(verify_window_seconds=0)
                     graph = build_workflow(
                         tools=tools,
                         llm=llm,

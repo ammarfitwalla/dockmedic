@@ -1,9 +1,9 @@
 [project]
 name = "dockmedic"
-version = "0.1.4"
+version = "0.1.5"
 description = "Safe, bounded, resumable diagnosis of local Docker container failures"
 readme = "README.md"
-requires-python = ">=3.11,<3.13"
+requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "DockMedic contributors" }]
 dependencies = [
@@ -19,6 +19,13 @@ dependencies = [
 [project.optional-dependencies]
 gemini = ["langchain-google-genai>=2.0"]
 
+[project.urls]
+Homepage = "https://github.com/ammarfitwalla/dockmedic"
+Repository = "https://github.com/ammarfitwalla/dockmedic"
+Issues = "https://github.com/ammarfitwalla/dockmedic/issues"
+Releases = "https://github.com/ammarfitwalla/dockmedic/releases"
+Changelog = "https://github.com/ammarfitwalla/dockmedic/releases"
+
 [project.scripts]
 dockmedic = "dockmedic.cli:app"
 
@@ -28,6 +35,7 @@ dev = [
     "ruff>=0.6",
     "mypy>=1.11",
     "hypothesis>=6.100",
+    "pip-audit>=2.7",
     "types-pyyaml>=6.0.12.20261122",
     "types-docker>=7.2.0.20261122",
 ]

@@ -38,7 +38,7 @@ from dockmedic.tools.docker_tools import (
     FakeDockerTools,
     RealDockerTools,
 )
-from dockmedic.watch import WatchLoop, reconciliation_events
+from dockmedic.watch import WatchLoop, process_incident_safely, reconciliation_events
 
 app = typer.Typer(
     name="dockmedic",
@@ -133,8 +133,9 @@ def _run_pipeline(
     db_path: str | Path,
     approver: Callable[[dict[str, Any]], bool] | None = None,
     llm: LLMClient | None = None,
+    settings: Config | None = None,
 ) -> dict[str, Any]:
-    config = load_config(config_path)
+    config = settings or load_config(config_path)
     checkpoint_path = Path(config.data_dir) / "checkpoints.sqlite"
     checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
     with open_checkpointer(checkpoint_path) as saver:
@@ -165,9 +166,10 @@ def _run_once(
     db_path: str | Path,
     approver: Callable[[dict[str, Any]], bool] | None = None,
     llm: LLMClient | None = None,
+    settings: Config | None = None,
 ) -> object:
     result = _run_pipeline(
-        tools, container_id, config_path, incident_id, db_path, approver, llm
+        tools, container_id, config_path, incident_id, db_path, approver, llm, settings
     )
     report = result["report"]
     store.update_incident_status(
@@ -202,7 +204,10 @@ def watch(
     settings = load_config(config)
     llm = _llm_or_exit(settings)
     try:
-        tools = RealDockerTools()
+        tools = RealDockerTools(
+            reconnect_base_seconds=settings.event_reconnect_base_seconds,
+            reconnect_max_seconds=settings.event_reconnect_max_seconds,
+        )
     except Exception as exc:
         console.print(Text(f"Cannot reach Docker: {exc}", style="red"))
         console.print(Text("Use 'dockmedic demo' for an offline end-to-end run."))
@@ -212,27 +217,36 @@ def watch(
     initialise(db_path)
     loop = WatchLoop(tools, settings, db_path)
 
+    def handle(event: DockerEvent, label: str) -> None:
+        def run(incident_id: str, container_id: str) -> None:
+            console.print(Text(f"{label}: {event.status} on {container_id}"))
+            _print_report(
+                _run_once(tools, container_id, config, incident_id, db_path, llm=llm)
+            )
+
+        def on_error(exc: Exception) -> None:
+            console.print(Text(f"{label} incident failed: {exc}", style="red"))
+
+        process_incident_safely(loop, event, run=run, on_error=on_error, label=label)
+
     for event in reconciliation_events(
         tools, lookback_seconds=settings.reconciliation_lookback_seconds
     ):
-        decision = loop.process(event)
-        if decision.triage and decision.incident_id:
-            console.print(Text(f"Reconciled failure: {event.container_id}"))
-            _print_report(
-                _run_once(
-                    tools, event.container_id, config, decision.incident_id, db_path, llm=llm
-                )
-            )
+        handle(event, "Reconciled failure")
 
     console.print(Text("Watching Docker events (Ctrl-C to stop)..."))
-    for event in tools.events():
-        decision = loop.process(event)
-        if not decision.triage or not decision.incident_id:
-            continue
-        console.print(Text(f"Failure event: {event.status} on {event.container_id}"))
-        _print_report(
-            _run_once(tools, event.container_id, config, decision.incident_id, db_path, llm=llm)
+
+    def stream_error(exc: Exception) -> None:
+        console.print(
+            Text(f"Docker event stream disconnected ({exc}); reconnecting...", style="yellow")
         )
+
+    for event in tools.events(
+        on_error=stream_error,
+        reconnect_base_seconds=settings.event_reconnect_base_seconds,
+        reconnect_max_seconds=settings.event_reconnect_max_seconds,
+    ):
+        handle(event, "Failure event")
 
 
 @app.command()
@@ -250,7 +264,10 @@ def demo(
     if provider not in {"stub", "gemini"}:
         console.print(Text(f"Unknown provider: {provider}", style="red"))
         raise typer.Exit(code=2)
-    settings = settings.model_copy(update={"provider": provider})
+    # Static fake snapshots gain nothing from a real verification wait.
+    settings = settings.model_copy(
+        update={"provider": provider, "verify_window_seconds": 0}
+    )
     llm = _llm_or_exit(settings)
     snapshot = ContainerSnapshot(
         container_id="fixture-oom",
@@ -294,6 +311,7 @@ def demo(
                 db_path,
                 approver=(lambda _: True) if yes else None,
                 llm=llm,
+                settings=settings,
             )
         )
 
@@ -314,7 +332,10 @@ def diagnose(
     if provider not in {"stub", "gemini"}:
         console.print(Text(f"Unknown provider: {provider}", style="red"))
         raise typer.Exit(code=2)
-    settings = settings.model_copy(update={"provider": provider})
+    # Static fake snapshots gain nothing from a real verification wait.
+    settings = settings.model_copy(
+        update={"provider": provider, "verify_window_seconds": 0}
+    )
     llm = _llm_or_exit(settings)
 
     logs = log_file.read_text(encoding="utf-8", errors="replace")
@@ -341,6 +362,7 @@ def diagnose(
             db_path,
             approver=(lambda _: True) if yes else None,
             llm=llm,
+            settings=settings,
         )
         report = result["report"]
         store.update_incident_status(

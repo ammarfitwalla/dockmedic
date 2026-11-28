@@ -113,7 +113,7 @@ def test_kill_points_resume_exactly_one_restart(point: str, tmp_path) -> None:
     assert final is not None and final.phase == "verified"
 
 
-def test_committed_intent_reconciles_even_if_approval_expired(tmp_path) -> None:
+def test_expired_ttl_without_proof_requires_fresh_approval(tmp_path) -> None:
     tools, config, state = _fixture()
     db_path = tmp_path / "dockmedic.db"
     initialise(db_path)
@@ -129,9 +129,57 @@ def test_committed_intent_reconciles_even_if_approval_expired(tmp_path) -> None:
         snapshot=state["snapshot"],
     )
 
-    result = execute_node(state, tools, config, db_path)
+    stale = execute_node(state, tools, config, db_path)
+
+    assert stale["execution"]["performed"] is False
+    assert stale["execution"]["reason"] == "stale-approval-or-policy"
+    assert stale["reapproval_needed"] is True
+    assert tools.restart_calls == 0
+
+    combined = dict(state)
+    combined.update(stale)
+    combined["approval"] = make_approval(
+        combined["policy_decision"].action,
+        incident_id="inc-1",
+        container_id="c1",
+        container_started_at=state["snapshot"].started_at,
+        policy_version=compute_policy_version(config),
+    )
+    result = execute_node(combined, tools, config, db_path)
 
     assert result["execution"]["performed"] is True
     assert tools.restart_calls == 1
+    final = ledger.latest_for_incident(db_path, "inc-1")
+    assert final is not None and final.phase == "executed"
+
+
+def test_kill_point_after_docker_with_expired_ttl_reconciles(tmp_path) -> None:
+    tools, config, state = _fixture()
+    db_path = tmp_path / "dockmedic.db"
+    initialise(db_path)
+    approval = state["approval"]
+    assert approval is not None
+    state["approval"] = replace(
+        approval, approved_at=datetime.now(UTC) - timedelta(hours=1)
+    )
+    ledger.commit(
+        db_path,
+        incident_id="inc-1",
+        action_name=ActionName.RESTART_CONTAINER,
+        snapshot=state["snapshot"],
+    )
+    # After-docker crash: state itself proves the restart already happened.
+    tools._snapshots["c1"] = state["snapshot"].model_copy(
+        update={
+            "status": "running",
+            "started_at": (datetime.now(UTC) + timedelta(minutes=1)).isoformat(),
+        }
+    )
+
+    result = execute_node(state, tools, config, db_path)
+
+    assert result["execution"]["performed"] is True
+    assert result["execution"]["reason"] == "reconciled-already-ran"
+    assert tools.restart_calls == 0
     final = ledger.latest_for_incident(db_path, "inc-1")
     assert final is not None and final.phase == "executed"

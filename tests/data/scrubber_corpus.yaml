@@ -37,6 +37,41 @@ cases:
     secrets: ["hunter2"]
     must_keep: ["postgres://", "db:5432/app"]
 
+  - name: db-password-assignment
+    input: "DB_PASSWORD=hunter2db from environment"
+    secrets: ["hunter2db"]
+    must_keep: ["DB_PASSWORD=", "from environment"]
+
+  - name: stripe-api-key-assignment
+    input: "STRIPE_API_KEY = 'sk_live_1234567890abcdef'"
+    secrets: ["sk_live_1234567890abcdef"]
+    must_keep: ["STRIPE_API_KEY"]
+
+  - name: jwt-secret-assignment
+    input: "JWT_SECRET: supersecretjwtvalue"
+    secrets: ["supersecretjwtvalue"]
+    must_keep: ["JWT_SECRET"]
+
+  - name: github-personal-access-token
+    input: "credential ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij detected"
+    secrets: ["ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij"]
+    must_keep: ["credential", "detected"]
+
+  - name: github-oauth-token
+    input: "token gho_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij detected"
+    secrets: ["gho_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij"]
+    must_keep: ["detected"]
+
+  - name: basic-auth-header
+    input: "Authorization: Basic dXNlcjpwYXNzd29yZA=="
+    secrets: ["dXNlcjpwYXNzd29yZA=="]
+    must_keep: ["Authorization: Basic"]
+
+  - name: jwt-token
+    input: "token eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+    secrets: ["eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dBjftJeZ4CVPmB92K27uhbUJU1p1r_wW1gFWFOEjXk"]
+    must_keep: ["token"]
+
   - name: diagnostic-text
     input: "2026-11-28 [ERROR] MemoryError: unable to allocate array"
     secrets: []

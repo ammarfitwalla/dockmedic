@@ -25,6 +25,11 @@ from .nodes import (
 from .state import IncidentState
 
 
+def _after_execute(state: IncidentState) -> str:
+    """Route a stale approval back to the human before any Docker call."""
+    return "approve" if state.get("reapproval_needed") else "verify"
+
+
 def build_workflow(
     *,
     tools: DockerTools,
@@ -50,6 +55,8 @@ def build_workflow(
     builder.add_edge("plan", "policy")
     builder.add_edge("policy", "approve")
     builder.add_edge("approve", "execute")
-    builder.add_edge("execute", "verify")
+    builder.add_conditional_edges(
+        "execute", _after_execute, {"approve": "approve", "verify": "verify"}
+    )
     builder.add_edge("verify", END)
     return builder.compile(checkpointer=checkpointer)

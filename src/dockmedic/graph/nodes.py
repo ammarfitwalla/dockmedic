@@ -197,9 +197,15 @@ def approve_node(
         approved = bool(interrupt({"kind": "approval", "payload": payload}))
     else:
         approved = approver(payload)
+    attempts = state.get("approval_attempts", 0) + 1
 
     if not approved or not decision.allowed:
-        return {"approval": None}
+        return {
+            "approval": None,
+            "approval_attempts": attempts,
+            "approval_denied": True,
+            "reapproval_needed": False,
+        }
 
     approval = make_approval(
         decision.action,
@@ -208,7 +214,12 @@ def approve_node(
         container_started_at=state["snapshot"].started_at,
         policy_version=compute_policy_version(config),
     )
-    return {"approval": approval}
+    return {
+        "approval": approval,
+        "approval_attempts": attempts,
+        "approval_denied": False,
+        "reapproval_needed": False,
+    }
 
 
 def execute_node(
@@ -217,7 +228,7 @@ def execute_node(
     config: Config,
     db_path: str | Path,
 ) -> IncidentState:
-    """Gate a fresh action; reconcile an already-committed intent from the ledger."""
+    """Gate fresh actions, require approval to retry, reconcile only proven effects."""
     incident_id = state["incident_id"]
     current = tools.inspect(state["container_id"])
     latest = ledger.latest_for_incident(db_path, incident_id)
@@ -229,6 +240,14 @@ def execute_node(
                 "ledger_id": latest.id,
             },
             "post_snapshot": current,
+            "reapproval_needed": False,
+        }
+
+    if state.get("approval_denied"):
+        return {
+            "execution": {"performed": False, "reason": "approval-declined"},
+            "post_snapshot": current,
+            "reapproval_needed": False,
         }
 
     hook = cast("Callable[[str], None] | None", getattr(tools, "kill_hook", None))
@@ -237,50 +256,80 @@ def execute_node(
         if hook:
             hook(point)
 
+    record: ledger.LedgerRecord | None = None
+    check_snapshot = current
     if latest and latest.phase == "committed":
-        # The fsynced intent is already approved. Reconciliation must not need a
-        # fresh approval or re-check state that has changed since the crash.
+        if not ledger.action_still_needed(latest, current):
+            # Objective state shows the action already ran. The durable intent
+            # is enough to close the ledger; approval is not needed retroactively.
+            ledger.mark_executed(db_path, latest.id)
+            hit("after_executed")
+            return {
+                "execution": {
+                    "performed": True,
+                    "reason": "reconciled-already-ran",
+                    "ledger_id": latest.id,
+                },
+                "post_snapshot": current,
+                "reapproval_needed": False,
+            }
+        # A committed intent is not consent to retry forever. Re-check against
+        # the state that was approved before the crash, then require a valid
+        # approval before touching Docker.
+        check_snapshot = ledger.snapshot_from_pre_state(latest)
         record = latest
-    else:
-        rechecked = decide(
-            state["report"],
-            config=config,
-            snapshot=current,
-            tool_calls=state.get("tool_calls", 0),
-            tokens_used=state.get("tokens_used", 0),
-            elapsed_seconds=state.get("elapsed_seconds", 0.0),
-        )
-        approval = state.get("approval")
-        policy_ok = (
-            rechecked.allowed
-            and rechecked.action == state["policy_decision"].action
-            and rechecked.target_container_id == state["policy_decision"].target_container_id
-        )
-        approval_ok = approval is not None and (
-            not is_expired(approval, config.approval_ttl_seconds)
-            and approval_matches(
-                approval,
-                rechecked.action,
-                incident_id=incident_id,
-                container_id=current.container_id,
-                container_started_at=current.started_at,
-                policy_version=compute_policy_version(config),
-            )
-        )
-        if not (policy_ok and approval_ok):
-            return {
-                "policy_decision": rechecked,
-                "execution": {"performed": False, "reason": "stale-approval-or-policy"},
-                "post_snapshot": current,
-            }
 
-        proposed_action = rechecked.action
-        if proposed_action.name is ActionName.REPORT_ONLY:
-            return {
-                "execution": {"performed": False, "reason": "report-only"},
-                "post_snapshot": current,
-            }
+    rechecked = decide(
+        state["report"],
+        config=config,
+        snapshot=check_snapshot,
+        tool_calls=state.get("tool_calls", 0),
+        tokens_used=state.get("tokens_used", 0),
+        elapsed_seconds=state.get("elapsed_seconds", 0.0),
+    )
+    approval = state.get("approval")
+    attempts = state.get("approval_attempts", 0)
+    policy_ok = (
+        rechecked.allowed
+        and rechecked.action == state["policy_decision"].action
+        and rechecked.target_container_id == state["policy_decision"].target_container_id
+        and (record is None or record.action_name is rechecked.action.name)
+    )
+    approval_ok = approval is not None and (
+        not is_expired(approval, config.approval_ttl_seconds)
+        and approval_matches(
+            approval,
+            rechecked.action,
+            incident_id=incident_id,
+            container_id=check_snapshot.container_id,
+            container_started_at=check_snapshot.started_at,
+            policy_version=compute_policy_version(config),
+        )
+    )
+    if not (policy_ok and approval_ok):
+        return {
+            "policy_decision": rechecked,
+            "approval": None,
+            "execution": {"performed": False, "reason": "stale-approval-or-policy"},
+            "post_snapshot": current,
+            "reapproval_needed": attempts < config.max_approval_attempts,
+        }
 
+    proposed_action = rechecked.action
+    if proposed_action.name is ActionName.REPORT_ONLY:
+        if record is not None:
+            ledger.mark_executed(db_path, record.id)
+        return {
+            "execution": {
+                "performed": False,
+                "reason": "report-only",
+                **({"ledger_id": record.id} if record else {}),
+            },
+            "post_snapshot": current,
+            "reapproval_needed": False,
+        }
+
+    if record is None:
         hit("before_intent")
         ledger.commit(
             db_path,
@@ -293,14 +342,6 @@ def execute_node(
         if pending is None:
             raise RuntimeError("committed ledger record disappeared")
         record = pending
-
-    action = record.action_name
-    if action is ActionName.REPORT_ONLY:
-        ledger.mark_executed(db_path, record.id)
-        return {
-            "execution": {"performed": False, "reason": "report-only", "ledger_id": record.id},
-            "post_snapshot": current,
-        }
 
     if ledger.action_still_needed(record, current):
         if record.action_name is ActionName.RESTART_CONTAINER:
@@ -319,6 +360,7 @@ def execute_node(
             "ledger_id": record.id,
         },
         "post_snapshot": post,
+        "reapproval_needed": False,
     }
 
 
@@ -334,12 +376,13 @@ def verify_node(
     if not execution.get("performed") or post is None:
         execution["outcome"] = "not_applicable"
         return {"execution": execution}
-    outcome = verify_outcome(
+    result = verify_outcome(
         tools,
         state["container_id"],
         post,
         config,
     )
-    ledger.mark_verified(db_path, int(execution["ledger_id"]), outcome)
-    execution["outcome"] = outcome
+    ledger.mark_verified(db_path, int(execution["ledger_id"]), result.outcome)
+    execution["outcome"] = result.outcome
+    execution["verify_elapsed_seconds"] = result.elapsed_seconds
     return {"execution": execution}

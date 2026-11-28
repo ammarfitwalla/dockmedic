@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 from datetime import UTC, datetime
+from time import sleep
 from typing import Any, Protocol
 
 import docker
@@ -44,7 +45,14 @@ class DockerEvent(BaseModel):
 class DockerTools(Protocol):
     """Read-only diagnostics plus explicitly gated actions."""
 
-    def events(self) -> Iterator[DockerEvent]: ...
+    def events(
+        self,
+        *,
+        on_error: Callable[[Exception], None] | None = None,
+        sleep_fn: Callable[[float], None] | None = None,
+        reconnect_base_seconds: float = 1.0,
+        reconnect_max_seconds: float = 30.0,
+    ) -> Iterator[DockerEvent]: ...
     def containers(self) -> list[ContainerSnapshot]: ...
 
     def logs(self, container_id: str, *, tail: int = 200) -> str: ...
@@ -57,20 +65,63 @@ class DockerTools(Protocol):
 class RealDockerTools:
     """Implementation backed by the official Docker SDK."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        reconnect_base_seconds: float = 1.0,
+        reconnect_max_seconds: float = 30.0,
+    ) -> None:
         self._client = docker.from_env()
+        self.reconnect_base_seconds = reconnect_base_seconds
+        self.reconnect_max_seconds = reconnect_max_seconds
 
     def _container(self, container_id: str) -> Any:
         return self._client.containers.get(container_id)
 
-    def events(self) -> Iterator[DockerEvent]:
-        for event in self._client.events(decode=True, filters={"type": "container"}):
-            actor = event.get("Actor") or {}
-            yield DockerEvent(
-                status=str(event.get("status", "")),
-                container_id=str(actor.get("ID") or event.get("id") or ""),
-                attributes={str(k): str(v) for k, v in (actor.get("Attributes") or {}).items()},
-            )
+    def events(
+        self,
+        *,
+        on_error: Callable[[Exception], None] | None = None,
+        sleep_fn: Callable[[float], None] | None = None,
+        reconnect_base_seconds: float = 1.0,
+        reconnect_max_seconds: float = 30.0,
+    ) -> Iterator[DockerEvent]:
+        """Yield container events, reconnecting with capped exponential backoff."""
+        do_sleep = sleep if sleep_fn is None else sleep_fn
+        since: str | None = None
+        failures = 0
+        while True:
+            kwargs: dict[str, Any] = {
+                "decode": True,
+                "filters": {"type": "container"},
+            }
+            if since is not None:
+                kwargs["since"] = since
+            try:
+                for event in self._client.events(**kwargs):
+                    failures = 0
+                    timestamp = event.get("time") or event.get("timeNano")
+                    if timestamp is not None:
+                        since = str(timestamp)
+                    actor = event.get("Actor") or {}
+                    yield DockerEvent(
+                        status=str(event.get("status", "")),
+                        container_id=str(actor.get("ID") or event.get("id") or ""),
+                        attributes={
+                            str(k): str(v)
+                            for k, v in (actor.get("Attributes") or {}).items()
+                        },
+                    )
+                raise ConnectionError("Docker event stream ended")
+            except Exception as exc:
+                if on_error is not None:
+                    on_error(exc)
+                delay = min(
+                    reconnect_base_seconds * (2**failures),
+                    reconnect_max_seconds,
+                )
+                failures += 1
+                do_sleep(delay)
 
     def containers(self) -> list[ContainerSnapshot]:
         return [self.inspect(str(item.id)) for item in self._client.containers.list(all=True)]
@@ -175,7 +226,8 @@ class FakeDockerTools:
         if self.kill_hook:
             self.kill_hook(point)
 
-    def events(self) -> Iterator[DockerEvent]:
+    def events(self, **kwargs: Any) -> Iterator[DockerEvent]:
+        del kwargs  # the fake stream never disconnects
         yield from self._events
 
     def containers(self) -> list[ContainerSnapshot]:

@@ -13,3 +13,7 @@ def test_strips_bidi_override() -> None:
 
 def test_escapes_rich_markup() -> None:
     assert "\\[bold]" in terminal_safe("[bold]hello[/bold]")
+
+
+def test_carriage_returns_are_normalised() -> None:
+    assert sanitize_text("safe\runsafe\r\nnext") == "safe\nunsafe\nnext"

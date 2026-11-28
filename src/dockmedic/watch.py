@@ -6,6 +6,7 @@ import hashlib
 import json
 import uuid
 from collections import deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -175,3 +176,30 @@ class WatchLoop:
         store.record_fingerprint(self.db_path, service_key, fingerprint, seen_at=moment)
         return WatchDecision(True, "triage", incident_id=incident_id,
                              service_key=service_key, fingerprint=fingerprint)
+
+
+def process_incident_safely(
+    loop: WatchLoop,
+    event: DockerEvent,
+    *,
+    run: Callable[[str, str], object],
+    on_error: Callable[[Exception], None],
+    label: str = "event",
+    now: datetime | None = None,
+) -> WatchDecision:
+    """Isolate one incident failure so the watcher survives a bad LLM reply."""
+    incident_id: str | None = None
+    try:
+        decision = loop.process(event, now=now)
+        if not decision.triage or not decision.incident_id:
+            return decision
+        incident_id = decision.incident_id
+        run(incident_id, event.container_id)
+        return decision
+    except Exception as exc:
+        on_error(exc)
+        if incident_id:
+            store.update_incident_status(
+                loop.db_path, incident_id, "failed", summary=str(exc)[:500]
+            )
+        return WatchDecision(False, f"incident-error:{label}", incident_id=incident_id)

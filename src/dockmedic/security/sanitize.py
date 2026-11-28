@@ -23,10 +23,12 @@ def sanitize_text(text: str, *, allow_newlines: bool = True) -> str:
     text = _OSC_RE.sub("", text)
     text = _CSI_RE.sub("", text)
     text = _OTHER_ESC_RE.sub("", text)
+    # A bare CR can overwrite a line on a terminal; normalise it to LF.
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
 
     kept: list[str] = []
     for char in text:
-        if char in ("\n", "\r", "\t") and allow_newlines:
+        if char in ("\n", "\t") and allow_newlines:
             kept.append(char)
             continue
         category = unicodedata.category(char)
