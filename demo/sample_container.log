@@ -1,0 +1,5 @@
+2026-11-28T14:01:00Z [INFO] worker starting, PORT=8080
+2026-11-28T14:01:01Z [INFO] DATABASE_URL=postgres://user:hunter2@db:5432/app
+2026-11-28T14:02:10Z [WARN] heap usage at 94%, restart_count=2
+2026-11-28T14:02:12Z [ERROR] MemoryError: unable to allocate array of shape (200000, 200000)
+2026-11-28T14:02:12Z [ERROR] container killed by OOM killer, exit_code=137

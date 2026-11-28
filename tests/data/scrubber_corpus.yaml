@@ -32,6 +32,11 @@ cases:
     secrets: ["MIIEowIBAAKCAQEA..."]
     must_keep: []
 
+  - name: url-credentials
+    input: "DATABASE_URL=postgres://user:hunter2@db:5432/app"
+    secrets: ["hunter2"]
+    must_keep: ["postgres://", "db:5432/app"]
+
   - name: diagnostic-text
     input: "2026-11-28 [ERROR] MemoryError: unable to allocate array"
     secrets: []

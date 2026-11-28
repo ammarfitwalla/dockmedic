@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 from collections.abc import Callable
 from importlib.metadata import PackageNotFoundError
@@ -43,6 +44,9 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 console = Console()
+LOG_FILE_ARG = typer.Argument(
+    ..., exists=True, readable=True, help="Path to a saved container log."
+)
 
 
 def _show_version(value: bool) -> None:
@@ -74,6 +78,25 @@ def _print_report(report: object) -> None:
     console.print(Text(str(report)))
 
 
+def _snapshot_from_log(logs: str) -> ContainerSnapshot:
+    """Build a synthetic inspect snapshot from a pasted Docker log."""
+    lowered = logs.lower()
+    exit_match = re.search(r"exit[ _]?code\s*[=:]?\s*(\d+)", lowered)
+    restart_match = re.search(r"restart[ _]?count\s*[=:]?\s*(\d+)", lowered)
+    oom = "oom" in lowered or "memoryerror" in lowered
+    exit_code = int(exit_match.group(1)) if exit_match else (137 if oom else 1)
+    return ContainerSnapshot(
+        container_id="log-fixture",
+        name="log-fixture",
+        service_key="log-fixture",
+        status="exited",
+        exit_code=exit_code,
+        oom_killed=oom,
+        restart_count=int(restart_match.group(1)) if restart_match else 0,
+        env_keys=[],
+    )
+
+
 def _console_approver(payload: dict[str, Any]) -> bool:
     console.print(Text("Validated action (not LLM prose):", style="bold"))
     console.print(Text(terminal_safe(json.dumps(payload, indent=2, sort_keys=True))))
@@ -88,7 +111,7 @@ def _llm_or_exit(settings: Config) -> LLMClient:
         raise typer.Exit(code=1) from exc
 
 
-def _run_once(
+def _run_pipeline(
     tools: DockerTools,
     container_id: str,
     config_path: str,
@@ -96,7 +119,7 @@ def _run_once(
     db_path: str | Path,
     approver: Callable[[dict[str, Any]], bool] | None = None,
     llm: LLMClient | None = None,
-) -> object:
+) -> dict[str, Any]:
     config = load_config(config_path)
     checkpoint_path = Path(config.data_dir) / "checkpoints.sqlite"
     checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
@@ -117,6 +140,21 @@ def _run_once(
             },
             config={"configurable": {"thread_id": incident_id}},
         )
+    return dict(result)
+
+
+def _run_once(
+    tools: DockerTools,
+    container_id: str,
+    config_path: str,
+    incident_id: str,
+    db_path: str | Path,
+    approver: Callable[[dict[str, Any]], bool] | None = None,
+    llm: LLMClient | None = None,
+) -> object:
+    result = _run_pipeline(
+        tools, container_id, config_path, incident_id, db_path, approver, llm
+    )
     report = result["report"]
     store.update_incident_status(
         db_path, incident_id, "triaged", summary=str(getattr(report, "summary", ""))
@@ -244,6 +282,61 @@ def demo(
                 llm=llm,
             )
         )
+
+
+@app.command()
+def diagnose(
+    log_file: Path = LOG_FILE_ARG,
+    config: str = typer.Option(DEFAULT_CONFIG_NAME, "--config"),
+    provider: str = typer.Option(
+        "stub", "--provider", help="stub (default, offline) or gemini."
+    ),
+    yes: bool = typer.Option(False, "--yes", help="Auto-approve the validated action."),
+) -> None:
+    """Run the full pipeline against a saved container log (no Docker needed)."""
+    if not Path(config).exists():
+        init_config(config)
+    settings = load_config(config)
+    if provider not in {"stub", "gemini"}:
+        console.print(Text(f"Unknown provider: {provider}", style="red"))
+        raise typer.Exit(code=2)
+    settings = settings.model_copy(update={"provider": provider})
+    llm = _llm_or_exit(settings)
+
+    logs = log_file.read_text(encoding="utf-8", errors="replace")
+    snapshot = _snapshot_from_log(logs)
+    tools = FakeDockerTools(snapshot, logs)
+    with tempfile.TemporaryDirectory(prefix="dockmedic-diagnose-") as temp_dir:
+        db_path = Path(temp_dir) / "diagnose.db"
+        loop = WatchLoop(tools, settings, db_path)
+        decision = loop.process(
+            DockerEvent(
+                status="reconciliation",
+                container_id=snapshot.container_id,
+                attributes={"service_key": snapshot.service_key},
+            )
+        )
+        if not decision.triage or not decision.incident_id:
+            console.print(Text(f"Diagnosis skipped: {decision.reason}"))
+            return
+        result = _run_pipeline(
+            tools,
+            snapshot.container_id,
+            config,
+            decision.incident_id,
+            db_path,
+            approver=(lambda _: True) if yes else None,
+            llm=llm,
+        )
+        report = result["report"]
+        store.update_incident_status(
+            db_path,
+            decision.incident_id,
+            "triaged",
+            summary=str(getattr(report, "summary", "")),
+        )
+        _print_report(report)
+        console.print(Text(f"Execution: {result.get('execution')}"))
 
 
 @app.command()

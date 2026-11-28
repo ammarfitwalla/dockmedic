@@ -35,6 +35,14 @@ PATTERNS: tuple[Pattern, ...] = (
         "[REDACTED:EMAIL]",
     ),
     Pattern(
+        "URL_CREDENTIALS",
+        _compile(
+            r"(?P<scheme>[a-zA-Z][a-zA-Z0-9+.\-]*://)"
+            r"(?P<user>[^:/\s@]+):(?P<pw>[^@\s/]+)(?P<at>@)"
+        ),
+        r"\g<scheme>[REDACTED:USER]:[REDACTED:PASSWORD]\g<at>",
+    ),
+    Pattern(
         "ASSIGNMENT",
         _compile(
             r"(\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|password|passwd|secret)"

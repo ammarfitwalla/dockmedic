@@ -35,6 +35,7 @@ Python 3.11 or 3.12 and [uv](https://docs.astral.sh/uv/) are required.
 uv sync --locked
 uv run dockmedic init
 uv run dockmedic demo --yes    # offline OOM fixture; uses the stub, no Docker/API key
+uv run dockmedic diagnose demo/sample_container.log --yes  # your own saved log
 uv run dockmedic watch         # needs Docker, Gemini access and GOOGLE_API_KEY
 uv run dockmedic incidents
 uv run dockmedic status <incident-id-prefix>
@@ -57,10 +58,17 @@ export GOOGLE_API_KEY="..."
 ```
 
 Set `provider: stub` in the config to run entirely offline without a key. The
-`demo` command defaults to `--provider stub` so it stays reproducible; pass
-`--provider gemini` to exercise the real client against the same fixture.
-`dockmedic eval --mode replay` always uses the stub; `--mode live` uses Gemini
-with a hard `--usd-cap`. Gemini is the only real provider, behind `LLMClient`.
+`demo` and `diagnose` commands default to `--provider stub` so they stay
+reproducible; pass `--provider gemini` to exercise the real client against the
+same fixture. `dockmedic eval --mode replay` always uses the stub; `--mode live`
+uses Gemini with a hard `--usd-cap`. Gemini is the only real provider, behind
+`LLMClient`.
+
+`dockmedic diagnose <log-file>` runs the whole pipeline against a saved log with
+no Docker daemon. It infers a small synthetic inspect snapshot from the text
+(`exit_code`, `restart_count`, OOM flag), so it is a replay/demo aid, not a
+substitute for live Docker state. The sample in `demo/sample_container.log`
+includes a URL credential that the scrubber redacts before the LLM sees it.
 
 ## Pipeline
 
@@ -147,14 +155,15 @@ deterministic and retire models, so results are dated, not eternal.
 - `stop_container` is opt-in, and semantic harm from an allowed action on the
   intended container is out of scope.
 - Live watch/DoD cannot be exercised in environments without Docker; the
-  offline demo and replay suite cover the same code paths with a fake client.
+  offline demo, `diagnose` and replay suite cover the same code paths with a
+  fake client and a log-derived snapshot.
 
 ## Development
 
 ```bash
 uv run ruff check .
 uv run mypy src
-uv run pytest          # 40 tests
+uv run pytest          # 43 tests
 ```
 
 CI syncs `uv.lock` with `uv sync --locked`, runs lint, strict mypy, all tests,
