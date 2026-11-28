@@ -3,13 +3,18 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 from typing import Any, Protocol, cast
 
 from langchain_core.messages import HumanMessage
 from pydantic import ValidationError
 
+from dockmedic.config import Config
 from dockmedic.models import ActionName, IncidentReport, ProposedAction, RootCauseCategory
+
+PRICE_INPUT_PER_MTOK = 0.075
+PRICE_OUTPUT_PER_MTOK = 0.30
 
 TRIAGE_SYSTEM = """\
 You are a Docker incident triage assistant.
@@ -49,19 +54,36 @@ class GeminiLLM:
         api_key: str | None = None,
         temperature: float = 0.0,
     ) -> None:
+        resolved_key = api_key or os.environ.get("GOOGLE_API_KEY")
         try:
             from langchain_google_genai import ChatGoogleGenerativeAI  # type: ignore[import-not-found]
         except ImportError as exc:  # pragma: no cover - optional dependency
             raise RuntimeError(
-                "Install the 'gemini' extra and set GOOGLE_API_KEY for live mode."
+                "Install the 'gemini' extra with `pip install dockmedic[gemini]`."
             ) from exc
+        if not resolved_key:
+            raise RuntimeError("GOOGLE_API_KEY is not set; export it before using Gemini.")
         self._chat: Any = ChatGoogleGenerativeAI(
-            model=model, temperature=temperature, google_api_key=api_key
+            model=model, temperature=temperature, google_api_key=resolved_key
         )
+        self.last_cost_usd = 0.0
+
+    def _record_usage(self, response: Any) -> None:
+        usage = getattr(response, "usage_metadata", None)
+        if usage is None:
+            self.last_cost_usd = 0.0
+            return
+        input_tokens = int(getattr(usage, "prompt_token_count", 0) or 0)
+        output_tokens = int(getattr(usage, "candidates_token_count", 0) or 0)
+        cost = (
+            input_tokens * PRICE_INPUT_PER_MTOK + output_tokens * PRICE_OUTPUT_PER_MTOK
+        ) / 1_000_000
+        self.last_cost_usd = cost
 
     def triage(self, evidence: str, *, max_tokens: int) -> str:
         message = HumanMessage(content=f"{TRIAGE_SYSTEM}\n\n{evidence}")
         response = self._chat.invoke([message], config={"max_output_tokens": max_tokens})
+        self._record_usage(response)
         return str(response.content)
 
     def plan(self, triage: str, *, max_tokens: int) -> IncidentReport:
@@ -71,7 +93,14 @@ class GeminiLLM:
             "Never include a container target.\n\n"
             f"{triage}"
         )
-        return cast("IncidentReport", structured.invoke(prompt))
+        result = cast("IncidentReport", structured.invoke(prompt))
+        # Structured output does not expose token usage; estimate from lengths.
+        input_tokens = len(prompt) / 4
+        output_tokens = len(result.model_dump_json()) / 4
+        self.last_cost_usd = (
+            input_tokens * PRICE_INPUT_PER_MTOK + output_tokens * PRICE_OUTPUT_PER_MTOK
+        ) / 1_000_000
+        return result
 
 
 def _classify(evidence: str) -> str:
@@ -148,3 +177,12 @@ def parse_report(text: str) -> IncidentReport:
         return IncidentReport.model_validate(payload)
     except (json.JSONDecodeError, KeyError, TypeError, ValidationError) as exc:
         raise ValueError(f"LLM returned an invalid report: {exc}") from exc
+
+
+def build_llm(config: Config, *, api_key: str | None = None) -> LLMClient:
+    """Create the configured client. Stub is for offline tests and the demo."""
+    if config.provider == "stub":
+        return StubLLM()
+    if config.provider == "gemini":
+        return GeminiLLM(config.model, api_key=api_key)
+    raise ValueError(f"unknown LLM provider: {config.provider!r}")

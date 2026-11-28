@@ -4,7 +4,7 @@ Renamed from SentinelOps. `sentinelops` is already taken on PyPI (a different pr
 
 Revision 2 applies an external review: honest execution semantics, approval binding, claim wording, eval reproducibility, watch-loop gaps, and a realistic 6-week timeline.
 
-**Status (28 Nov 2026):** v0.1.0 is implemented and tagged (`v0.1.0`); see `README.md` and `eval_results/` for the shipped state. Two review P1 fixes are reflected in the code rather than the original text below: reconciliation uses a bounded lookback, and eval uncertainty uses a bootstrap over scenarios (runs are correlated, so Wilson intervals on individual runs are not used). Kill-point assertions follow at-least-once semantics.
+**Status (28 Nov 2026):** v0.1.1 is implemented and tagged (`v0.1.1`; `v0.1.0` is the original release); see `README.md` and `eval_results/` for the shipped state. `watch`/`resume` now select the configured LLM provider (Gemini by default, stub for offline), with real token usage settled against budget reservations; replay and `demo` remain offline by default. Two review P1 fixes are reflected in the code rather than the original text below: reconciliation uses a bounded lookback, and eval uncertainty uses a bootstrap over scenarios (runs are correlated, so Wilson intervals on individual runs are not used). Kill-point assertions follow at-least-once semantics.
 
 ---
 

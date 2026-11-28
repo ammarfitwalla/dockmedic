@@ -34,8 +34,8 @@ Python 3.11 or 3.12 and [uv](https://docs.astral.sh/uv/) are required.
 ```bash
 uv sync --locked
 uv run dockmedic init
-uv run dockmedic demo          # offline OOM fixture, no Docker needed
-uv run dockmedic watch         # needs a reachable Docker daemon
+uv run dockmedic demo --yes    # offline OOM fixture; uses the stub, no Docker/API key
+uv run dockmedic watch         # needs Docker, Gemini access and GOOGLE_API_KEY
 uv run dockmedic incidents
 uv run dockmedic status <incident-id-prefix>
 uv run dockmedic resume <incident-id-prefix>
@@ -44,6 +44,23 @@ uv run dockmedic eval --mode replay --runs 3
 
 `dockmedic demo` and `watch` will prompt before any restart. `stop_container`
 is disabled unless `allow_stop: true` is set in `dockmedic.yaml`.
+
+### LLM provider
+
+`watch` and `resume` use the configured provider from `dockmedic.yaml`; the
+default is `gemini` with `model: gemini-2.5-flash`. Install the provider extra
+and export a key before running them:
+
+```bash
+pip install "dockmedic[gemini]"
+export GOOGLE_API_KEY="..."
+```
+
+Set `provider: stub` in the config to run entirely offline without a key. The
+`demo` command defaults to `--provider stub` so it stays reproducible; pass
+`--provider gemini` to exercise the real client against the same fixture.
+`dockmedic eval --mode replay` always uses the stub; `--mode live` uses Gemini
+with a hard `--usd-cap`. Gemini is the only real provider, behind `LLMClient`.
 
 ## Pipeline
 
@@ -124,6 +141,8 @@ deterministic and retire models, so results are dated, not eternal.
 - Small corpus (15 scenarios), labelled by one author: no independent annotator.
 - The stub LLM is rule-based; replay validates the harness and code paths, not
   real model quality. Live numbers require a separate dated run with an API key.
+  `watch`/`resume` default to Gemini, so they do spend tokens and need network
+  access unless the config is switched to `provider: stub`.
 - Best-effort scrubber: known patterns only, no guarantee against novel secrets.
 - `stop_container` is opt-in, and semantic harm from an allowed action on the
   intended container is out of scope.
@@ -135,7 +154,7 @@ deterministic and retire models, so results are dated, not eternal.
 ```bash
 uv run ruff check .
 uv run mypy src
-uv run pytest          # 36 tests
+uv run pytest          # 40 tests
 ```
 
 CI syncs `uv.lock` with `uv sync --locked`, runs lint, strict mypy, all tests,

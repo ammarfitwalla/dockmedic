@@ -2,7 +2,7 @@
 
 - mode: `replay` (model: `gemini-2.5-flash`)
 - runs per scenario: 3
-- generated: 2026-11-28T13:24:01+00:00
+- generated: 2026-11-28T14:13:24+00:00
 - uncertainty: percentile bootstrap over scenarios; correlated runs are collapsed
 
 | arm | accuracy | 95% CI |

@@ -17,10 +17,10 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
-from dockmedic.config import DEFAULT_CONFIG_NAME, init_config, load_config
+from dockmedic.config import DEFAULT_CONFIG_NAME, Config, init_config, load_config
 from dockmedic.evals.runner import run_eval
 from dockmedic.graph.workflow import build_workflow
-from dockmedic.llm import StubLLM
+from dockmedic.llm import LLMClient, build_llm
 from dockmedic.security.sanitize import terminal_safe
 from dockmedic.store import incidents as store
 from dockmedic.store.schema import (
@@ -80,6 +80,14 @@ def _console_approver(payload: dict[str, Any]) -> bool:
     return typer.confirm("Approve this action?", default=False)
 
 
+def _llm_or_exit(settings: Config) -> LLMClient:
+    try:
+        return build_llm(settings)
+    except (RuntimeError, ValueError) as exc:
+        console.print(Text(str(exc), style="red"))
+        raise typer.Exit(code=1) from exc
+
+
 def _run_once(
     tools: DockerTools,
     container_id: str,
@@ -87,6 +95,7 @@ def _run_once(
     incident_id: str,
     db_path: str | Path,
     approver: Callable[[dict[str, Any]], bool] | None = None,
+    llm: LLMClient | None = None,
 ) -> object:
     config = load_config(config_path)
     checkpoint_path = Path(config.data_dir) / "checkpoints.sqlite"
@@ -94,7 +103,7 @@ def _run_once(
     with SqliteSaver.from_conn_string(str(checkpoint_path)) as saver:
         graph = build_workflow(
             tools=tools,
-            llm=StubLLM(),
+            llm=llm or _llm_or_exit(config),
             config=config,
             db_path=db_path,
             approver=approver or _console_approver,
@@ -139,6 +148,7 @@ def watch(
         raise typer.Exit(code=1)
 
     settings = load_config(config)
+    llm = _llm_or_exit(settings)
     try:
         tools = RealDockerTools()
     except Exception as exc:
@@ -157,7 +167,9 @@ def watch(
         if decision.triage and decision.incident_id:
             console.print(Text(f"Reconciled failure: {event.container_id}"))
             _print_report(
-                _run_once(tools, event.container_id, config, decision.incident_id, db_path)
+                _run_once(
+                    tools, event.container_id, config, decision.incident_id, db_path, llm=llm
+                )
             )
 
     console.print(Text("Watching Docker events (Ctrl-C to stop)..."))
@@ -166,18 +178,28 @@ def watch(
         if not decision.triage or not decision.incident_id:
             continue
         console.print(Text(f"Failure event: {event.status} on {event.container_id}"))
-        _print_report(_run_once(tools, event.container_id, config, decision.incident_id, db_path))
+        _print_report(
+            _run_once(tools, event.container_id, config, decision.incident_id, db_path, llm=llm)
+        )
 
 
 @app.command()
 def demo(
     config: str = typer.Option(DEFAULT_CONFIG_NAME, "--config"),
     yes: bool = typer.Option(False, "--yes", help="Auto-approve the validated action."),
+    provider: str = typer.Option(
+        "stub", "--provider", help="LLM for this demo: stub (default, offline) or gemini."
+    ),
 ) -> None:
     """Run the pipeline against an in-memory OOM fixture (no Docker needed)."""
     if not Path(config).exists():
         init_config(config)
     settings = load_config(config)
+    if provider not in {"stub", "gemini"}:
+        console.print(Text(f"Unknown provider: {provider}", style="red"))
+        raise typer.Exit(code=2)
+    settings = settings.model_copy(update={"provider": provider})
+    llm = _llm_or_exit(settings)
     snapshot = ContainerSnapshot(
         container_id="fixture-oom",
         name="web-1",
@@ -219,6 +241,7 @@ def demo(
                 decision.incident_id,
                 db_path,
                 approver=(lambda _: True) if yes else None,
+                llm=llm,
             )
         )
 
@@ -282,6 +305,7 @@ def resume(
         console.print(Text(f"Missing {config}; run 'dockmedic init'.", style="red"))
         raise typer.Exit(code=1)
     settings = load_config(config)
+    llm = _llm_or_exit(settings)
     initialise(settings.database)
     version = stored_schema_version(settings.database)
     if version != STATE_SCHEMA_VERSION:
@@ -317,7 +341,7 @@ def resume(
     with SqliteSaver.from_conn_string(str(checkpoint_path)) as saver:
         graph = build_workflow(
             tools=tools,
-            llm=StubLLM(),
+            llm=llm,
             config=settings,
             db_path=settings.database,
             approver=_console_approver,

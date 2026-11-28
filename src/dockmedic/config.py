@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field
@@ -18,6 +19,7 @@ class Config(BaseModel):
     database: str = ".dockmedic/dockmedic.db"
     data_dir: str = ".dockmedic"
     model: str = "gemini-2.5-flash"
+    provider: Literal["stub", "gemini"] = "gemini"
     cooldown_seconds: int = Field(default=600, ge=0)
     # Bounded lookback prevents a restarted watcher from re-triaging every old
     # exited container in the daemon.
@@ -40,6 +42,7 @@ DEFAULT_CONFIG_YAML = """\
 database: .dockmedic/dockmedic.db
 data_dir: .dockmedic
 model: gemini-2.5-flash
+provider: gemini               # gemini (default) or stub (offline/demo)
 cooldown_seconds: 600
 reconciliation_lookback_seconds: 300
 intentional_stop_window_seconds: 2.0

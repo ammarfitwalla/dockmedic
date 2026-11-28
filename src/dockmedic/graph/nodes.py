@@ -77,6 +77,12 @@ def _stage_estimate(config: Config) -> float:
     return config.per_incident_usd / 2
 
 
+def _settle(db_path: str | Path, reservation: int, llm: LLMClient, estimate: float) -> None:
+    actual = float(getattr(llm, "last_cost_usd", 0.0) or 0.0)
+    # A reservation is a worst-case ceiling; never let a provider bill exceed it.
+    budget.settle(db_path, reservation, min(max(actual, 0.0), estimate))
+
+
 def _report_only(reason: str) -> IncidentReport:
     return IncidentReport(
         category=RootCauseCategory.OTHER,
@@ -109,8 +115,7 @@ def triage_node(
         prompt = f"{TRIAGE_SYSTEM}\n\n{state['evidence']}"
         triage = llm.triage(prompt, max_tokens=config.max_evidence_chars)
     finally:
-        # Stub cost is zero; a real client will settle with token usage.
-        budget.settle(db_path, reservation, 0.0)
+        _settle(db_path, reservation, llm, _stage_estimate(config))
     return {"triage": sanitize_text(triage)}
 
 
@@ -137,7 +142,7 @@ def plan_node(
     try:
         report = llm.plan(state["triage"], max_tokens=1000)
     finally:
-        budget.settle(db_path, reservation, 0.0)
+        _settle(db_path, reservation, llm, _stage_estimate(config))
     if not isinstance(report, IncidentReport):  # defensive: real clients must parse strictly
         raise TypeError("LLMClient.plan must return an IncidentReport")
     return {"report": report}
