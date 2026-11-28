@@ -32,28 +32,30 @@ trust the model:
 
 ## Install
 
-Python 3.11 or 3.12 is required. The package is **not on PyPI yet**, so install
-the tagged GitHub commit:
+Python 3.11 or 3.12 is required. Install from PyPI:
 
 ```bash
-python -m pip install "dockmedic @ git+https://github.com/ammarfitwalla/dockmedic.git@v0.1.2"
+python -m pip install dockmedic
 ```
 
 With the optional Gemini provider dependencies:
 
 ```bash
-python -m pip install "dockmedic[gemini] @ git+https://github.com/ammarfitwalla/dockmedic.git@v0.1.2"
+python -m pip install "dockmedic[gemini]"
 ```
 
 Using [uv](https://docs.astral.sh/uv/) instead of `pip`:
 
 ```bash
-uv tool install "dockmedic @ git+https://github.com/ammarfitwalla/dockmedic.git@v0.1.2"
-uv tool install "dockmedic[gemini] @ git+https://github.com/ammarfitwalla/dockmedic.git@v0.1.2"
+uv tool install dockmedic
+uv tool install "dockmedic[gemini]"
 ```
 
-Once a PyPI release exists, the normal form will be `pip install dockmedic` or
-`pip install "dockmedic[gemini]"`.
+To install an unreleased tagged commit directly from GitHub instead:
+
+```bash
+python -m pip install "dockmedic @ git+https://github.com/ammarfitwalla/dockmedic.git@v0.1.3"
+```
 
 ## Quickstart
 
@@ -89,7 +91,7 @@ default is `gemini` with `model: gemini-2.5-flash`. Install the provider extra
 and export a key before running them:
 
 ```bash
-python -m pip install "dockmedic[gemini] @ git+https://github.com/ammarfitwalla/dockmedic.git@v0.1.2"
+python -m pip install "dockmedic[gemini]"
 export GOOGLE_API_KEY="..."
 ```
 
@@ -204,8 +206,8 @@ uv run pytest          # 43 tests
 
 CI syncs `uv.lock` with `uv sync --locked`, runs lint, strict mypy, all tests,
 and the replay eval. Actions are pinned by commit SHA, permissions are
-least-privilege, and Dependabot is enabled. Publishing uses PyPI Trusted
-Publishing from a protected environment; no API token is stored. No PyPI release
-has been published yet, so use the GitHub tag install above. No `litellm`
-dependency: its PyPI package shipped credential-stealing releases after a CI
-compromise in March 2026.
+least-privilege, and Dependabot is enabled. Releases are published to PyPI from
+a protected environment using either an API-token GitHub secret or Trusted
+Publishing; no token is stored in the repo. There is no `litellm` dependency:
+its PyPI package shipped credential-stealing releases after a CI compromise in
+March 2026.
