@@ -1,0 +1,53 @@
+"""Best-effort secret/PII redaction for untrusted container output.
+
+This is NOT an injection defence: it reduces accidental leakage, while the
+policy layer is what keeps a compromised LLM from causing harm.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class Pattern:
+    name: str
+    regex: re.Pattern[str]
+    replacement: str
+
+
+def _compile(pattern: str) -> re.Pattern[str]:
+    return re.compile(pattern, re.IGNORECASE)
+
+
+PATTERNS: tuple[Pattern, ...] = (
+    Pattern("AWS_KEY", _compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"), "[REDACTED:AWS_KEY]"),
+    Pattern("BEARER", _compile(r"\bBearer\s+[A-Za-z0-9._\-]{10,}"), "[REDACTED:BEARER]"),
+    Pattern(
+        "PRIVATE_KEY",
+        _compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----"),
+        "[REDACTED:PRIVATE_KEY]",
+    ),
+    Pattern(
+        "EMAIL",
+        _compile(r"\b[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b"),
+        "[REDACTED:EMAIL]",
+    ),
+    Pattern(
+        "ASSIGNMENT",
+        _compile(
+            r"(\b(?:api[_-]?key|access[_-]?token|auth[_-]?token|password|passwd|secret)"
+            r"\s*[:=]\s*[\"']?)([^\s\"',;]{4,})"
+        ),
+        r"\1[REDACTED:ASSIGNMENT]",
+    ),
+)
+
+
+def scrub(text: str) -> str:
+    """Replace known secret/PII patterns with labelled placeholders."""
+    result = text
+    for item in PATTERNS:
+        result = item.regex.sub(item.replacement, result)
+    return result

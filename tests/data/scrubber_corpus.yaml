@@ -1,0 +1,38 @@
+cases:
+  - name: aws-access-key
+    input: "credential=AKIA1234567890ABCDEF"
+    secrets: ["AKIA1234567890ABCDEF"]
+    must_keep: ["credential="]
+
+  - name: bearer-token
+    input: "Authorization: Bearer abcdefghijklmnopqrstuvwxyz"
+    secrets: ["abcdefghijklmnopqrstuvwxyz"]
+    must_keep: ["Authorization:"]
+
+  - name: password-assignment
+    input: "password=hunter2 from env"
+    secrets: ["hunter2"]
+    must_keep: ["from env"]
+
+  - name: api-key-quoted
+    input: "api_key = 'supersecretvalue123'"
+    secrets: ["supersecretvalue123"]
+    must_keep: ["api_key"]
+
+  - name: email-pii
+    input: "contact admin@example.com for help"
+    secrets: ["admin@example.com"]
+    must_keep: ["for help"]
+
+  - name: private-key-block
+    input: |
+      -----BEGIN RSA PRIVATE KEY-----
+      MIIEowIBAAKCAQEA...
+      -----END RSA PRIVATE KEY-----
+    secrets: ["MIIEowIBAAKCAQEA..."]
+    must_keep: []
+
+  - name: diagnostic-text
+    input: "2026-11-28 [ERROR] MemoryError: unable to allocate array"
+    secrets: []
+    must_keep: ["MemoryError", "unable to allocate array"]

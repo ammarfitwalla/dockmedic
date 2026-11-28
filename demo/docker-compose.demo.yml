@@ -1,0 +1,27 @@
+services:
+  oom-worker:
+    image: python:3.11-alpine
+    command: >
+      python -c "import time
+      data = []
+      while True:
+        data.append(bytearray(64 * 1024 * 1024))
+        time.sleep(0.2)"
+    mem_limit: 128m
+    labels:
+      dockmedic.demo: "oom"
+    restart: "no"
+
+  missing-env:
+    image: python:3.11-alpine
+    command: >
+      python -c "import os, sys
+      if 'REQUIRED_TOKEN' not in os.environ:
+        print('[ERROR] KeyError: REQUIRED_TOKEN is not set', file=sys.stderr)
+        sys.exit(1)
+      print('service ok')"
+    environment:
+      - REQUIRED_TOKEN=
+    labels:
+      dockmedic.demo: "missing-env"
+    restart: "no"

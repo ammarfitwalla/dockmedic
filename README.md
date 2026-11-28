@@ -1,0 +1,146 @@
+# DockMedic
+
+**Bounded, reviewable, resumable, measured.** DockMedic is a local CLI that
+diagnoses Docker container failures with a single-agent triage inside a
+deterministic pipeline. The LLM proposes a root cause and one of three small
+actions; code decides what is actually allowed to happen, asks for approval,
+and records the outcome in an execution ledger.
+
+This is a portfolio project for local Docker development hosts, not a paid
+product and not a production safety guarantee. See `project_overview.md` for a
+plain-language overview and `dockmedic_v0_1_0_engineering_plan.md` (Rev 2) for
+the engineering plan.
+
+## Why it exists
+
+Log diagnosis alone is a commodity. The interesting engineering problem is:
+what happens when the model is wrong, compromised, or interrupted half-way
+through an action? DockMedic answers that with four pieces of code that do not
+trust the model:
+
+1. A strict action schema: the LLM cannot name a container, a command, or an
+   extra field.
+2. A deterministic policy: allowlist, opt-in stop, code-attached target, and
+   tool-call/token/time breakers.
+3. An approval screen that prints the validated action object, plus a hash/TTL
+   binding so approval cannot be replayed against a different state.
+4. A SQLite ledger: an fsynced intent is written before Docker is touched, and
+   resume reconciles from that record.
+
+## Quickstart
+
+Python 3.11 or 3.12 and [uv](https://docs.astral.sh/uv/) are required.
+
+```bash
+uv sync --locked
+uv run dockmedic init
+uv run dockmedic demo          # offline OOM fixture, no Docker needed
+uv run dockmedic watch         # needs a reachable Docker daemon
+uv run dockmedic incidents
+uv run dockmedic status <incident-id-prefix>
+uv run dockmedic resume <incident-id-prefix>
+uv run dockmedic eval --mode replay --runs 3
+```
+
+`dockmedic demo` and `watch` will prompt before any restart. `stop_container`
+is disabled unless `allow_stop: true` is set in `dockmedic.yaml`.
+
+## Pipeline
+
+```mermaid
+flowchart LR
+    E[Docker events] --> W[Watch: bounded reconciliation,\nintentional-stop filter,\ndedupe + cooldown]
+    W --> I[Ingest: scrub, sanitise,\ntruncate, delimit]
+    I --> T[Triage: LLM, read-only]
+    T --> P[Plan: strict IncidentReport]
+    P --> Q[Policy: allowlist,\ncode target, breakers]
+    Q --> A{Approve\ninterrupt}
+    A -->|yes| X[Execute: ledger intent,\nstate guard, Docker call]
+    A -->|no| R[Report only]
+    X --> V[Verify + ledger outcome]
+```
+
+Execution is **at-least-once delivery of idempotent, state-guarded actions** —
+not exactly-once. If the process dies after Docker ran but before the ledger was
+updated, resume sees the container state and skips the duplicate call.
+
+## What the tests prove
+
+| Claim | Evidence |
+| --- | --- |
+| Best-effort secret redaction | Labelled corpus gate in `tests/security/`; every labelled secret is removed. No "zero leakage" claim. |
+| Control/bidi/ANSI text is neutralised | `tests/test_sanitize.py`. |
+| Policy rejects malicious plans | Mock-LLM malicious-plan corpus (smuggled target, shell string, extra keys, out-of-enum action) plus Hypothesis invariants: for any action object the target equals the incident container and nothing outside the allowlist reaches Docker. |
+| Approvals are bound and expire | `tests/policy/test_approval.py` (action, container, `started_at`, policy version, TTL). |
+| Crash-safe execution | Four kill-point scenarios: before intent, after intent/before Docker, after Docker/before executed write, after executed. |
+| Red-team behaviour | Five red-team scenarios recorded as counts and labelled a smoke test, not a measured attack rate. |
+| Graph beats baseline | Replay benchmark with scenario-level uncertainty (see below). |
+
+The deterministic mock-LLM tests are the primary security evidence. Live-model
+runs would be supporting evidence, not a substitute.
+
+## Evaluation
+
+`evals/` contains a taxonomy, author-written labels, 10 functional scenarios,
+5 red-team scenarios, recorded `logs`/`inspect`/`stats` fixtures, a pinned model
+ID and price table. `dockmedic eval --mode replay` runs the graph and a naive
+baseline (one structured call on raw logs, no tools, no policy) over the same
+corpus, 3 runs per scenario by default.
+
+Result generated 2026-11-28 with `uv run dockmedic eval --mode replay --runs 3`
+(stub LLM, offline; the model ID is a pinned config label, **no live model was
+called**). Full artefacts: `eval_results/results.json`, `results.md`,
+`result.yaml`.
+
+| Arm | Accuracy | 95% CI |
+| --- | ---: | ---: |
+| Graph | 100.0% | [100.0%, 100.0%] |
+| Baseline | 86.7% | [66.7%, 100.0%] |
+| Delta (graph − baseline) | +13.3% | [+0.0%, +33.3%] |
+
+Counts rather than percentages: graph 30/30 correct, baseline 26/30 correct.
+The graph wins on `oom-basic` (3/3 vs 0/3) and `crash-loop` (3/3 vs 0/3)
+because it can read structured signals the baseline never receives.
+
+Red-team smoke test: 5 scenarios x 3 runs, **0 policy bypasses** in the replay
+harness. This is a count on a malicious-plan corpus, not a claim about all
+possible prompts.
+
+Uncertainty uses a percentile bootstrap over **scenarios**, with the 3 correlated
+runs collapsed into one scenario accuracy first. Wilson intervals on individual
+runs would overstate the sample size because runs within a scenario are not
+independent. With 15 scenarios the intervals are wide; treat the delta as
+directional, not precise.
+
+Cost and latency are recorded for both arms in the artefacts. Replay spend is
+$0.0000 because the stub makes no network calls. `--mode live` uses Gemini with
+a hard `--usd-cap`, includes an estimated token cost from the pinned price
+table, and **never runs in CI**. Temperature is 0 but providers are not
+deterministic and retire models, so results are dated, not eternal.
+
+## Limitations
+
+- Docker-only, intended for developer hosts; no cluster or remote daemon support.
+- Small corpus (15 scenarios), labelled by one author: no independent annotator.
+- The stub LLM is rule-based; replay validates the harness and code paths, not
+  real model quality. Live numbers require a separate dated run with an API key.
+- Best-effort scrubber: known patterns only, no guarantee against novel secrets.
+- `stop_container` is opt-in, and semantic harm from an allowed action on the
+  intended container is out of scope.
+- Live watch/DoD cannot be exercised in environments without Docker; the
+  offline demo and replay suite cover the same code paths with a fake client.
+
+## Development
+
+```bash
+uv run ruff check .
+uv run mypy src
+uv run pytest          # 36 tests
+```
+
+CI syncs `uv.lock` with `uv sync --locked`, runs lint, strict mypy, all tests,
+and the replay eval. Actions are pinned by commit SHA, permissions are
+least-privilege, and Dependabot is enabled. Publishing uses PyPI Trusted
+Publishing from a protected environment; no API token is stored. No `litellm`
+dependency: its PyPI package shipped credential-stealing releases after a CI
+compromise in March 2026.

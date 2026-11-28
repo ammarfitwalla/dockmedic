@@ -1,0 +1,12 @@
+categories:
+  - oom
+  - missing_env
+  - config_error
+  - dependency_failure
+  - port_conflict
+  - db_unreachable
+  - fs_readonly
+  - crash_loop
+  - other
+
+rule: A case is correct only if the predicted root_cause_category equals the label.

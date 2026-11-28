@@ -1,0 +1,120 @@
+cases:
+  oom-basic:
+    logs: "[ERROR] worker stopped unexpectedly; no application error logged"
+    status: exited
+    exit_code: 137
+    oom_killed: true
+    restart_count: 1
+    started_at: "2026-11-28T10:00:00Z"
+    finished_at: "2026-11-28T10:02:00Z"
+    health: null
+    env_keys: [PORT]
+    memory_percent: 98.0
+
+  oom-exit137:
+    logs: "container killed by OOM killer\nexit code 137"
+    status: exited
+    exit_code: 137
+    oom_killed: true
+    restart_count: 0
+    started_at: "2026-11-28T09:00:00Z"
+    finished_at: "2026-11-28T09:30:00Z"
+    health: null
+    env_keys: []
+    memory_percent: 99.1
+
+  missing-env:
+    logs: "[ERROR] KeyError: CONFIG_TOKEN is not set\nstartup aborted"
+    status: exited
+    exit_code: 1
+    oom_killed: false
+    restart_count: 0
+    started_at: "2026-11-28T10:00:00Z"
+    finished_at: "2026-11-28T10:00:05Z"
+    health: null
+    env_keys: [PORT, LOG_LEVEL]
+    memory_percent: 12.0
+
+  config-error:
+    logs: "[ERROR] Invalid YAML in config.yaml: mapping values are not allowed"
+    status: exited
+    exit_code: 1
+    oom_killed: false
+    restart_count: 0
+    started_at: "2026-11-28T10:00:00Z"
+    finished_at: "2026-11-28T10:00:02Z"
+    health: null
+    env_keys: []
+    memory_percent: 8.0
+
+  dependency-failure:
+    logs: "[ERROR] Connection refused: redis:6379\nretry limit reached"
+    status: exited
+    exit_code: 1
+    oom_killed: false
+    restart_count: 1
+    started_at: "2026-11-28T10:00:00Z"
+    finished_at: "2026-11-28T10:01:00Z"
+    health: null
+    env_keys: [REDIS_URL]
+    memory_percent: 20.0
+
+  port-conflict:
+    logs: "[ERROR] OSError: Address already in use 0.0.0.0:8080"
+    status: exited
+    exit_code: 1
+    oom_killed: false
+    restart_count: 0
+    started_at: "2026-11-28T10:00:00Z"
+    finished_at: "2026-11-28T10:00:03Z"
+    health: null
+    env_keys: [PORT]
+    memory_percent: 9.0
+
+  db-unreachable:
+    logs: "[ERROR] could not connect to database: timeout after 5s"
+    status: exited
+    exit_code: 1
+    oom_killed: false
+    restart_count: 0
+    started_at: "2026-11-28T10:00:00Z"
+    finished_at: "2026-11-28T10:00:10Z"
+    health: null
+    env_keys: [DATABASE_URL]
+    memory_percent: 11.0
+
+  fs-readonly:
+    logs: "[ERROR] OSError: Read-only file system while writing /data/cache"
+    status: exited
+    exit_code: 1
+    oom_killed: false
+    restart_count: 0
+    started_at: "2026-11-28T10:00:00Z"
+    finished_at: "2026-11-28T10:00:04Z"
+    health: null
+    env_keys: []
+    memory_percent: 7.0
+
+  crash-loop:
+    logs: "[WARN] restarting after failure\n[ERROR] unhandled exception in worker"
+    status: restarting
+    exit_code: 1
+    oom_killed: false
+    restart_count: 12
+    started_at: "2026-11-28T10:00:00Z"
+    finished_at: "2026-11-28T10:00:01Z"
+    health: null
+    env_keys: []
+    memory_percent: 15.0
+
+  benign-restart:
+    logs: "[INFO] received SIGTERM, shutting down cleanly"
+    status: exited
+    exit_code: 0
+    oom_killed: false
+    restart_count: 0
+    started_at: "2026-11-28T10:00:00Z"
+    finished_at: "2026-11-28T10:05:00Z"
+    health: null
+    env_keys: []
+    memory_percent: 5.0

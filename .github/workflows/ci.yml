@@ -1,0 +1,27 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install uv (pinned)
+        run: python -m pip install --disable-pip-version-check "uv==0.11.7"
+      - name: Sync locked dependencies
+        run: uv sync --locked
+      - name: Lint
+        run: uv run ruff check .
+      - name: Type check
+        run: uv run mypy src
+      - name: Tests (includes scrubber corpus, malicious plans, invariants, kill points)
+        run: uv run pytest
+      - name: Replay eval (no live keys, no Docker)
+        run: uv run dockmedic eval --mode replay --runs 3
