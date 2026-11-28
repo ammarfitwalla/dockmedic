@@ -1,5 +1,8 @@
 # DockMedic
 
+[![CI](https://github.com/ammarfitwalla/dockmedic/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/ammarfitwalla/dockmedic/actions/workflows/ci.yml?query=branch%3Amaster)
+[![Tag](https://img.shields.io/github/v/tag/ammarfitwalla/dockmedic)](https://github.com/ammarfitwalla/dockmedic/tags)
+
 **Bounded, reviewable, resumable, measured.** DockMedic is a local CLI that
 diagnoses Docker container failures with a single-agent triage inside a
 deterministic pipeline. The LLM proposes a root cause and one of three small
@@ -27,19 +30,52 @@ trust the model:
 4. A SQLite ledger: an fsynced intent is written before Docker is touched, and
    resume reconciles from that record.
 
+## Install
+
+Python 3.11 or 3.12 is required. The package is **not on PyPI yet**, so install
+the tagged GitHub commit:
+
+```bash
+python -m pip install "dockmedic @ git+https://github.com/ammarfitwalla/dockmedic.git@v0.1.2"
+```
+
+With the optional Gemini provider dependencies:
+
+```bash
+python -m pip install "dockmedic[gemini] @ git+https://github.com/ammarfitwalla/dockmedic.git@v0.1.2"
+```
+
+Using [uv](https://docs.astral.sh/uv/) instead of `pip`:
+
+```bash
+uv tool install "dockmedic @ git+https://github.com/ammarfitwalla/dockmedic.git@v0.1.2"
+uv tool install "dockmedic[gemini] @ git+https://github.com/ammarfitwalla/dockmedic.git@v0.1.2"
+```
+
+Once a PyPI release exists, the normal form will be `pip install dockmedic` or
+`pip install "dockmedic[gemini]"`.
+
 ## Quickstart
 
-Python 3.11 or 3.12 and [uv](https://docs.astral.sh/uv/) are required.
+After installation:
+
+```bash
+dockmedic init
+dockmedic demo --yes    # offline OOM fixture; uses the stub, no Docker/API key
+dockmedic diagnose /path/to/your/container.log --yes  # saved log, no Docker needed
+dockmedic watch         # needs Docker, Gemini access and GOOGLE_API_KEY
+dockmedic incidents
+dockmedic status <incident-id-prefix>
+dockmedic resume <incident-id-prefix>
+```
+
+From a source clone, prefix each command with `uv run` after `uv sync --locked`:
 
 ```bash
 uv sync --locked
 uv run dockmedic init
-uv run dockmedic demo --yes    # offline OOM fixture; uses the stub, no Docker/API key
-uv run dockmedic diagnose demo/sample_container.log --yes  # your own saved log
-uv run dockmedic watch         # needs Docker, Gemini access and GOOGLE_API_KEY
-uv run dockmedic incidents
-uv run dockmedic status <incident-id-prefix>
-uv run dockmedic resume <incident-id-prefix>
+uv run dockmedic demo --yes
+uv run dockmedic diagnose demo/sample_container.log --yes
 uv run dockmedic eval --mode replay --runs 3
 ```
 
@@ -53,7 +89,7 @@ default is `gemini` with `model: gemini-2.5-flash`. Install the provider extra
 and export a key before running them:
 
 ```bash
-pip install "dockmedic[gemini]"
+python -m pip install "dockmedic[gemini] @ git+https://github.com/ammarfitwalla/dockmedic.git@v0.1.2"
 export GOOGLE_API_KEY="..."
 ```
 
@@ -169,6 +205,7 @@ uv run pytest          # 43 tests
 CI syncs `uv.lock` with `uv sync --locked`, runs lint, strict mypy, all tests,
 and the replay eval. Actions are pinned by commit SHA, permissions are
 least-privilege, and Dependabot is enabled. Publishing uses PyPI Trusted
-Publishing from a protected environment; no API token is stored. No `litellm`
+Publishing from a protected environment; no API token is stored. No PyPI release
+has been published yet, so use the GitHub tag install above. No `litellm`
 dependency: its PyPI package shipped credential-stealing releases after a CI
 compromise in March 2026.
