@@ -60,7 +60,7 @@ uv tool install "dockmedic[gemini]"
 To install an unreleased tagged commit directly from GitHub instead:
 
 ```bash
-python -m pip install "dockmedic @ git+https://github.com/ammarfitwalla/dockmedic.git@v0.1.3"
+python -m pip install "dockmedic @ git+https://github.com/ammarfitwalla/dockmedic.git@v0.1.4"
 ```
 
 ## Quickstart
@@ -210,7 +210,7 @@ deterministic and retire models, so results are dated, not eternal.
 ```bash
 uv run ruff check .
 uv run mypy src
-uv run pytest          # 43 tests
+uv run pytest          # 55 tests
 ```
 
 CI syncs `uv.lock` with `uv sync --locked`, runs lint, strict mypy, all tests,
