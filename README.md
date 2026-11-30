@@ -14,6 +14,9 @@ product and not a production safety guarantee. See `project_overview.md` for a
 plain-language overview and `dockmedic_v0_1_0_engineering_plan.md` (Rev 2) for
 the engineering plan.
 
+**v0.1.6.post1 note:** documentation-only correction to the published README
+(current tag and test count). Runtime behaviour is unchanged from v0.1.6.
+
 **v0.1.6 note:** this release fixes six review findings on top of v0.1.5:
 `starting` healthchecks are observed instead of being called unhealthy;
 `AWS_SECRET_ACCESS_KEY` and `PRIVATE_KEY` assignments are redacted; the first
@@ -65,7 +68,7 @@ uv tool install "dockmedic[gemini]"
 To install an unreleased tagged commit directly from GitHub instead:
 
 ```bash
-python -m pip install "dockmedic @ git+https://github.com/ammarfitwalla/dockmedic.git@v0.1.5"
+python -m pip install "dockmedic @ git+https://github.com/ammarfitwalla/dockmedic.git@v0.1.6.post1"
 ```
 
 ## Quickstart
@@ -228,7 +231,7 @@ uv run ruff check .
 uv run mypy src
 uv export --format requirements-txt --no-hashes --no-emit-project -o requirements.txt
 uv run pip-audit --strict --disable-pip --no-deps -r requirements.txt
-uv run pytest          # 72 tests
+uv run pytest          # 82 tests
 ```
 
 CI syncs `uv.lock` with `uv sync --locked`, runs lint, strict mypy, a dependency
