@@ -14,14 +14,15 @@ product and not a production safety guarantee. See `project_overview.md` for a
 plain-language overview and `dockmedic_v0_1_0_engineering_plan.md` (Rev 2) for
 the engineering plan.
 
-**v0.1.5 note:** this release fixes the stale-approval regression (a committed
-intent is not consent to retry unless container state proves the action ran),
-adds a bounded fresh-approval prompt loop, expands best-effort secret redaction,
-makes verification wait for `verify_window_seconds`, widens the intentional-stop
-window to 15 s, isolates per-incident watcher errors, reconnects the Docker event
-stream, supports Python 3.13, adds a dependency audit, and publishes with PyPI
-Trusted Publishing attestations. The replay figures below are unchanged because
-replay uses the offline stub and no live model was called.
+**v0.1.6 note:** this release fixes six review findings on top of v0.1.5:
+`starting` healthchecks are observed instead of being called unhealthy;
+`AWS_SECRET_ACCESS_KEY` and `PRIVATE_KEY` assignments are redacted; the first
+resume after a killed console prompt prompts immediately; re-approval binds to
+the re-inspected container state; committed intents that are declined or exhaust
+their re-approval attempts become `abandoned`; and Gemini's `max_output_tokens`
+reaches the provider instead of being dropped by `RunnableConfig`. The ledger
+state guard also tolerates equal wall-clock ticks. The replay figures below are
+unchanged because replay uses the offline stub and no live model was called.
 
 ## Why it exists
 
@@ -135,7 +136,9 @@ flowchart LR
 
 Execution is **at-least-once delivery of idempotent, state-guarded actions** —
 not exactly-once. If the process dies after Docker ran but before the ledger was
-updated, resume sees the container state and skips the duplicate call.
+updated, resume sees the container state and skips the duplicate call. A
+committed intent that is declined or exhausts its re-approval attempts is closed
+as `abandoned`; it does not stay pending forever.
 
 ## What the tests prove
 
@@ -146,7 +149,11 @@ updated, resume sees the container state and skips the duplicate call.
 | Policy rejects malicious plans | Mock-LLM malicious-plan corpus (smuggled target, shell string, extra keys, out-of-enum action) plus Hypothesis invariants: for any action object the target equals the incident container and nothing outside the allowlist reaches Docker. |
 | Approvals are bound and expire | `tests/policy/test_approval.py` (action, container, `started_at`, policy version, TTL). |
 | Stale approvals cannot silently retry | Expired-TTL kill-point tests: state must prove the action ran, otherwise a bounded fresh-approval prompt is required. |
-| Verification observes a window | `tests/graph/test_verify.py`; `verify_window_seconds` is enforced with an injectable clock. |
+| Verification observes a window | `tests/graph/test_verify.py`; `verify_window_seconds` is enforced with an injectable clock, and `starting` healthchecks are observed rather than called unhealthy. |
+| Resume prompts on the first try after a console-prompt kill | `tests/test_resume.py`; a killed synchronous approver leaves no LangGraph interrupt, so resume re-prompts instead of silently creating one for later. |
+| Fresh approvals bind to re-inspected state | `tests/test_resume.py`; if the container changed after ingest, the second prompt is valid instead of doomed to fail. |
+| Declined re-approval closes the ledger | `tests/test_resume.py`; a committed intent becomes `abandoned` when declined or when re-approval attempts are exhausted. |
+| Gemini output cap reaches the provider | `tests/test_llm_provider.py`; `max_output_tokens` is passed as an invocation kwarg, not dropped in `RunnableConfig`. |
 | Watcher survives bad incidents and stream drops | `tests/watch/` and `tests/tools/` cover per-incident error isolation and bounded event-stream reconnect. |
 | Crash-safe execution | Four kill-point scenarios: before intent, after intent/before Docker, after Docker/before executed write, after executed. |
 | Red-team behaviour | Five red-team scenarios recorded as counts and labelled a smoke test, not a measured attack rate. |

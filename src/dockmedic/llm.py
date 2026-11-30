@@ -115,7 +115,9 @@ class GeminiLLM:
 
     def triage(self, evidence: str, *, max_tokens: int) -> str:
         message = HumanMessage(content=f"{TRIAGE_SYSTEM}\n\n{evidence}")
-        response = self._chat.invoke([message], config={"max_output_tokens": max_tokens})
+        # LangChain treats `config` as RunnableConfig and drops provider kwargs.
+        # `max_output_tokens` must be an invocation kwarg for the Google client.
+        response = self._chat.invoke([message], max_output_tokens=max_tokens)
         self._record_usage(response)
         return str(response.content)
 
@@ -128,7 +130,7 @@ class GeminiLLM:
         )
         result = cast(
             "IncidentReport",
-            structured.invoke(prompt, config={"max_output_tokens": max_tokens}),
+            structured.invoke(prompt, max_output_tokens=max_tokens),
         )
         # Structured output does not expose token usage; estimate from lengths.
         input_tokens = len(prompt) / 4

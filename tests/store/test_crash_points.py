@@ -15,6 +15,7 @@ from dockmedic.security.approval import make_approval
 from dockmedic.security.policy import compute_policy_version, decide
 from dockmedic.store import ledger
 from dockmedic.store.schema import initialise
+from dockmedic.store.timeutil import iso
 from dockmedic.tools.docker_tools import (
     ContainerSnapshot,
     FakeDockerTools,
@@ -183,3 +184,25 @@ def test_kill_point_after_docker_with_expired_ttl_reconciles(tmp_path) -> None:
     assert tools.restart_calls == 0
     final = ledger.latest_for_incident(db_path, "inc-1")
     assert final is not None and final.phase == "executed"
+
+
+def test_equal_clock_tick_after_restart_is_reconciled(tmp_path) -> None:
+    """Windows clocks can repeat a tick; a changed StartedAt is still proof."""
+    tools, config, state = _fixture()
+    del tools, config
+    db_path = tmp_path / "dockmedic.db"
+    initialise(db_path)
+    ledger.commit(
+        db_path,
+        incident_id="inc-1",
+        action_name=ActionName.RESTART_CONTAINER,
+        snapshot=state["snapshot"],
+    )
+    record = ledger.latest_for_incident(db_path, "inc-1")
+    assert record is not None and record.committed_at is not None
+
+    observed = state["snapshot"].model_copy(
+        update={"started_at": iso(record.committed_at), "status": "running"}
+    )
+
+    assert ledger.action_still_needed(record, observed) is False

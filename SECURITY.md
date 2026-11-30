@@ -17,8 +17,8 @@ harm from an allowed action on the correct container (which is why
 | Logs contain credentials or PII | Best-effort regex scrubbing plus control/bidi/ANSI sanitisation before the LLM sees evidence | `tests/security/test_scrubber_corpus.py`, `tests/test_sanitize.py` |
 | LLM asks for another container or a shell command | Strict Pydantic schema (`extra="forbid"`), no target field in the action, deterministic policy allowlist, code-attached target | `tests/policy/test_malicious_plans.py` |
 | Approval screen is spoofed by log text | Human sees the validated action object printed as plain text, never LLM prose or Rich markup | `approve_node` + `terminal_safe` |
-| Approval is stale or reused | SHA-256 over canonical action + incident + container + `started_at` + policy version, with 15-minute TTL | `tests/policy/test_approval.py` |
-| Process dies mid-action | Fsync'd committed ledger record before Docker, state-guarded reconciliation and at-least-once execution of idempotent actions | `tests/store/test_crash_points.py` |
+| Approval is stale or reused | SHA-256 over canonical action + incident + container + `started_at` + policy version, with 15-minute TTL; re-approval binds to the re-inspected state | `tests/policy/test_approval.py`, `tests/test_resume.py` |
+| Process dies mid-action | Fsync'd committed ledger record before Docker, state-guarded reconciliation and at-least-once execution of idempotent actions; declined or exhausted re-approval closes the intent as `abandoned` | `tests/store/test_crash_points.py`, `tests/test_resume.py` |
 
 "Best-effort redaction" is deliberate wording: the labelled corpus gate proves the
 known patterns are removed, not that every possible secret is caught.

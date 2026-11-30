@@ -1,4 +1,7 @@
+import sys
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
+from typing import Any
 
 import pytest
 import yaml
@@ -13,6 +16,7 @@ from dockmedic.llm import (
     StubLLM,
     build_llm,
 )
+from dockmedic.models import ActionName, IncidentReport, ProposedAction, RootCauseCategory
 from dockmedic.store import budget
 from dockmedic.store.schema import initialise
 from dockmedic.tools.docker_tools import ContainerSnapshot, FakeDockerTools
@@ -90,6 +94,51 @@ def test_gemini_usage_accepts_object_attributes() -> None:
     client._record_usage(response)
     assert client.last_tokens_used == 600
     assert client.last_cost_usd == pytest.approx((500 * 0.30 + 100 * 2.50) / 1_000_000)
+
+
+class _CapturingChat:
+    """Fake Google chat client that records provider invocation kwargs."""
+
+    def __init__(self, report: IncidentReport | None = None) -> None:
+        self.kwargs: list[dict[str, Any]] = []
+        self._report = report
+
+    def invoke(self, input: Any, **kwargs: Any) -> Any:
+        self.kwargs.append(kwargs)
+        if isinstance(input, str) and self._report is not None:
+            return self._report
+        return SimpleNamespace(
+            content="categorised", usage_metadata={"input_tokens": 1, "output_tokens": 1}
+        )
+
+    def with_structured_output(self, _schema: Any) -> "_CapturingChat":
+        return self
+
+
+def test_gemini_passes_max_output_tokens_as_invocation_kwarg(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    report = IncidentReport(
+        category=RootCauseCategory.OOM,
+        confidence=0.9,
+        summary="oom",
+        evidence=[],
+        action=ProposedAction(name=ActionName.RESTART_CONTAINER),
+    )
+    chat = _CapturingChat(report)
+    fake_module = ModuleType("langchain_google_genai")
+    fake_module.ChatGoogleGenerativeAI = lambda **_: chat  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "langchain_google_genai", fake_module)
+    monkeypatch.setenv("GOOGLE_API_KEY", "test-key")
+    client = GeminiLLM("gemini-2.5-flash")
+
+    client.triage("evidence", max_tokens=111)
+    client.plan("triage", max_tokens=222)
+
+    assert chat.kwargs == [
+        {"max_output_tokens": 111},
+        {"max_output_tokens": 222},
+    ]
 
 
 def test_prices_match_pinned_eval_config() -> None:

@@ -10,7 +10,7 @@ from pathlib import Path
 # Increment when persisted graph state changes incompatibly. `resume` checks
 # the incident's recorded version against this value.
 STATE_SCHEMA_VERSION = 1
-LEDGER_SCHEMA_VERSION = 1
+LEDGER_SCHEMA_VERSION = 2  # adds the terminal `abandoned` ledger phase
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS meta (

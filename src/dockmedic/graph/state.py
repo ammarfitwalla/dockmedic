@@ -22,6 +22,7 @@ class IncidentState(TypedDict, total=False):
     report: IncidentReport
     policy_decision: Decision
     approval: Approval | None
+    approval_snapshot: ContainerSnapshot | None
     approval_attempts: int
     reapproval_needed: bool
     approval_denied: bool

@@ -1,6 +1,7 @@
 """Execution ledger: the authoritative record of side effects.
 
 Phases: committed (fsynced before any Docker call) -> executed -> verified.
+A committed intent that is declined or cannot be re-approved becomes abandoned.
 On resume, reconciliation decides whether the action already took effect.
 """
 
@@ -89,6 +90,17 @@ def mark_executed(db_path: str | Path, record_id: int) -> None:
         conn.commit()
 
 
+def mark_abandoned(db_path: str | Path, record_id: int, reason: str) -> None:
+    """Close a committed intent that will not be executed."""
+    with open_db(db_path) as conn:
+        conn.execute(
+            """UPDATE ledger SET phase = 'abandoned', outcome = ?
+               WHERE id = ? AND phase = 'committed'""",
+            (reason, record_id),
+        )
+        conn.commit()
+
+
 def mark_verified(db_path: str | Path, record_id: int, outcome: str) -> None:
     with open_db(db_path) as conn:
         conn.execute(
@@ -141,9 +153,23 @@ def action_still_needed(record: LedgerRecord, current: ContainerSnapshot) -> boo
         return True
     if record.action_name is ActionName.RESTART_CONTAINER:
         started = parse_iso(current.started_at)
-        return not (started is not None and started > committed)
+        before_started = parse_iso(str(record.pre_state.get("started_at") or ""))
+        if started is not None and before_started is not None and started != before_started:
+            # The container state changed after the intent was recorded. This is
+            # the primary proof; wall clocks on Windows can return the same tick
+            # for commit and restart, so a strict timestamp compare is unsafe.
+            return False
+        return not (started is not None and started >= committed)
     if record.action_name is ActionName.STOP_CONTAINER:
         finished = parse_iso(current.finished_at)
+        before_finished = parse_iso(str(record.pre_state.get("finished_at") or ""))
         stopped = current.status not in {"running", "restarting"}
-        return not (stopped and finished is not None and finished > committed)
+        if (
+            stopped
+            and finished is not None
+            and before_finished is not None
+            and finished != before_finished
+        ):
+            return False
+        return not (stopped and finished is not None and finished >= committed)
     return False

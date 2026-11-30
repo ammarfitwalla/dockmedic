@@ -207,11 +207,15 @@ def approve_node(
             "reapproval_needed": False,
         }
 
+    # A stale-approval loop re-inspects the container. Bind the fresh approval
+    # to that observed state, not to the old ingest snapshot, or it can never
+    # match what execute_node validates.
+    binding = state.get("approval_snapshot") or state["snapshot"]
     approval = make_approval(
         decision.action,
         incident_id=state["incident_id"],
-        container_id=decision.target_container_id,
-        container_started_at=state["snapshot"].started_at,
+        container_id=binding.container_id,
+        container_started_at=binding.started_at,
         policy_version=compute_policy_version(config),
     )
     return {
@@ -232,6 +236,17 @@ def execute_node(
     incident_id = state["incident_id"]
     current = tools.inspect(state["container_id"])
     latest = ledger.latest_for_incident(db_path, incident_id)
+    if latest and latest.phase == "abandoned":
+        return {
+            "execution": {
+                "performed": False,
+                "reason": "abandoned",
+                "ledger_id": latest.id,
+            },
+            "post_snapshot": current,
+            "reapproval_needed": False,
+        }
+
     if latest and latest.phase in {"executed", "verified"}:
         return {
             "execution": {
@@ -244,8 +259,15 @@ def execute_node(
         }
 
     if state.get("approval_denied"):
+        committed_id = latest.id if latest and latest.phase == "committed" else None
+        if committed_id is not None:
+            ledger.mark_abandoned(db_path, committed_id, "approval-declined")
         return {
-            "execution": {"performed": False, "reason": "approval-declined"},
+            "execution": {
+                "performed": False,
+                "reason": "approval-declined",
+                **({"ledger_id": committed_id} if committed_id is not None else {}),
+            },
             "post_snapshot": current,
             "reapproval_needed": False,
         }
@@ -307,10 +329,18 @@ def execute_node(
         )
     )
     if not (policy_ok and approval_ok):
+        exhausted = attempts >= config.max_approval_attempts
+        if record is not None and exhausted:
+            ledger.mark_abandoned(db_path, record.id, "approval-attempts-exhausted")
         return {
             "policy_decision": rechecked,
             "approval": None,
-            "execution": {"performed": False, "reason": "stale-approval-or-policy"},
+            "approval_snapshot": check_snapshot,
+            "execution": {
+                "performed": False,
+                "reason": "stale-approval-or-policy",
+                **({"ledger_id": record.id} if exhausted and record is not None else {}),
+            },
             "post_snapshot": current,
             "reapproval_needed": attempts < config.max_approval_attempts,
         }

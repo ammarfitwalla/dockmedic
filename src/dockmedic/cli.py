@@ -107,6 +107,13 @@ def _console_approver(payload: dict[str, Any]) -> bool:
 
 def _approval_payload(snapshot: StateSnapshot) -> dict[str, Any] | None:
     """Find a pending approval interrupt in a checkpoint snapshot."""
+    pending_all = tuple(snapshot.interrupts)
+    for pending in pending_all:
+        value = pending.value
+        if isinstance(value, dict) and value.get("kind") == "approval":
+            payload = value.get("payload")
+            if isinstance(payload, dict):
+                return payload
     for task in snapshot.tasks:
         for pending in task.interrupts:
             value = pending.value
@@ -469,7 +476,8 @@ def resume(
     checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
     thread: RunnableConfig = {"configurable": {"thread_id": row["incident_id"]}}
     with open_checkpointer(checkpoint_path) as saver:
-        # Approver is None so an interrupted incident can be presented again.
+        # Probe with approver=None: only that graph shape surfaces a checkpointed
+        # LangGraph interrupt and consumes Command(resume=...) via interrupt().
         graph = build_workflow(
             tools=tools,
             llm=llm,
@@ -486,7 +494,17 @@ def resume(
                 "dict[str, Any]", graph.invoke(Command(resume=approved), config=thread)
             )
         elif snapshot.next:
-            # Crash after a node completed: continue from the saved checkpoint.
+            # Killed while a synchronous console approver was waiting: there is
+            # no checkpointed interrupt. Re-run approve with the console approver
+            # so the first resume both prompts and completes the pipeline.
+            graph = build_workflow(
+                tools=tools,
+                llm=llm,
+                config=settings,
+                db_path=settings.database,
+                approver=_console_approver,
+                checkpointer=saver,
+            )
             result = cast("dict[str, Any]", graph.invoke(None, config=thread))
         else:
             console.print(Text("Nothing to resume for this incident.", style="yellow"))

@@ -61,7 +61,8 @@ PATTERNS: tuple[Pattern, ...] = (
         "ASSIGNMENT",
         _compile(
             r"(?P<key>\b(?:[A-Za-z][A-Za-z0-9_-]*)?"
-            r"(?:password|passwd|secret|token|api[_-]?key|access[_-]?token|auth[_-]?token)"
+            r"(?:password|passwd|secret|token|api[_-]?key|access[_-]?key|"
+            r"access[_-]?token|auth[_-]?token|private[_-]?key)"
             r"\b\s*[:=]\s*[\"']?)(?P<value>[^\s\"',;]{4,})"
         ),
         r"\g<key>[REDACTED:ASSIGNMENT]",

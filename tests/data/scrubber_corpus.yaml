@@ -52,6 +52,16 @@ cases:
     secrets: ["supersecretjwtvalue"]
     must_keep: ["JWT_SECRET"]
 
+  - name: aws-secret-access-key-assignment
+    input: "AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY from env"
+    secrets: ["wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"]
+    must_keep: ["AWS_SECRET_ACCESS_KEY=", "from env"]
+
+  - name: private-key-assignment
+    input: "PRIVATE_KEY='supersecretprivatekey' detected"
+    secrets: ["supersecretprivatekey"]
+    must_keep: ["PRIVATE_KEY", "detected"]
+
   - name: github-personal-access-token
     input: "credential ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij detected"
     secrets: ["ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghij"]
